@@ -264,16 +264,25 @@ docker compose run --rm -v "$PWD/backup:/backup" --entrypoint python api \
 
 Die Ordner `export` und `backup` müssen für den Benutzer `1000` beschreibbar sein, unter dem der Container läuft. Falls nicht: `sudo chown 1000:1000 export backup`.
 
-**Wiederherstellen** aus einem Backup, nur bei gestopptem Dienst:
+**Wiederherstellen** aus einem Backup, nur bei gestopptem Dienst. Ein Backup besteht aus **zwei** Dateien, und
+beide gehören zurück, sonst fehlen Konten, Sitzungen und Audit-Log:
 
 ```bash
+name=chronicle-JJJJMMTT-HHMMSS        # den gewünschten Zeitstempel einsetzen
 docker compose stop api
 docker compose run --rm -v "$PWD/backup:/backup:ro" --entrypoint python api -c \
-  "import shutil; shutil.copyfile('/backup/chronicle-JJJJMMTT-HHMMSS.db', '/db/chronicle.db')"
+  "import shutil; [shutil.copyfile(f'/backup/{name}.{suffix}', f'/db/chronicle.{suffix}') for suffix in ('db', 'ops.db')]"
 docker compose up -d
 ```
 
-Den Dateinamen ersetzt man durch das gewünschte Backup. Der Export ist kein Ersatz für ein Backup. Er stellt Inhalte in lesbarer Form bereit, nicht Konten oder Protokoll.
+Die erste Datei ist der Index, die zweite die Betriebsdatei (`chronicle.ops.db`). Eine bereits vorhandene
+Betriebsdatei wird dabei überschrieben, damit Index und Betriebsdatei aus demselben Stand kommen. Ist der
+Ordner `/db` leer (neues Volume), legt der Kopiervorgang beide Dateien an.
+
+Ohne die Betriebsdatei startet Chronicle mit leerer Kontenverwaltung: `/setup` verlangt einen neuen Admin, und
+das Audit-Log ist weg. Der Index allein lässt sich aus den Topic-Dateien neu aufbauen, die Betriebsdatei nicht.
+
+Der Export ist kein Ersatz für ein Backup. Er stellt Inhalte in lesbarer Form bereit, nicht Konten oder Protokoll.
 
 ## Oberfläche
 

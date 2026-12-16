@@ -263,16 +263,25 @@ docker compose run --rm -v "$PWD/backup:/backup" --entrypoint python api \
 
 The `export` and `backup` folders must be writable by user `1000`, which runs the container. If not: `sudo chown 1000:1000 export backup`.
 
-**Restore** from a backup, only with the service stopped:
+**Restore** from a backup, only with the service stopped. A backup consists of **two** files, and both belong
+back, otherwise accounts, sessions and the audit log are missing:
 
 ```bash
+name=chronicle-JJJJMMTT-HHMMSS        # insert the desired timestamp
 docker compose stop api
 docker compose run --rm -v "$PWD/backup:/backup:ro" --entrypoint python api -c \
-  "import shutil; shutil.copyfile('/backup/chronicle-JJJJMMTT-HHMMSS.db', '/db/chronicle.db')"
+  "import shutil; [shutil.copyfile(f'/backup/{name}.{suffix}', f'/db/chronicle.{suffix}') for suffix in ('db', 'ops.db')]"
 docker compose up -d
 ```
 
-Replace the file name with the desired backup. The export is not a substitute for a backup. It provides content in readable form, not accounts or logs.
+The first file is the index, the second the operations file (`chronicle.ops.db`). An existing operations file
+is overwritten so that the index and the operations file come from the same state. If `/db` is empty (a new
+volume), the copy creates both files.
+
+Without the operations file Chronicle starts with an empty account store: `/setup` asks for a new admin and the
+audit log is gone. The index alone can be rebuilt from the topic files; the operations file cannot.
+
+The export is not a substitute for a backup. It provides content in readable form, not accounts or logs.
 
 ## Interface
 

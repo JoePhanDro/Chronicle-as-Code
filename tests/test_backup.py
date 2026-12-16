@@ -56,3 +56,44 @@ def test_the_command_writes_a_timestamped_file_into_a_folder(conn, folder, tmp_p
 def test_the_command_reports_an_error_with_exit_code_1(tmp_path, capsys):
     assert main(["--db", str(tmp_path / "fehlt.db"), "--out", str(tmp_path / "copy.db")]) == 1
     assert "Fehler" in capsys.readouterr().err
+
+
+def test_restoring_needs_both_files_or_the_accounts_are_gone(conn, folder, tmp_path):
+    """The documented restore copies the index and the operations file (issue #294).
+
+    Copying only the index leaves an empty account store: /setup would ask for a new admin and the audit log
+    would be gone. This test pins that, so the README step cannot silently lose the operations file again.
+    """
+    from chronicle import accounts, security
+    from chronicle.db import connect
+
+    database = folder.parent / "chronicle.db"
+    accounts.create_user(conn, "anna", security.hash_password("correct horse battery"), "admin")
+    accounts.audit(conn, "user_created", target="anna")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    written = backup_database(database, backup / "chronicle.db")
+
+    # Restore into an empty /db with the index only: the accounts and the audit log are missing.
+    index_only = tmp_path / "index-only" / "chronicle.db"
+    index_only.parent.mkdir()
+    index_only.write_bytes(written.read_bytes())
+    restored = connect(index_only)
+    try:
+        assert accounts.count_users(restored) == 0
+    finally:
+        restored.close()
+
+    # Restore both files, as the README describes: accounts and audit log are back.
+    both = tmp_path / "both" / "chronicle.db"
+    both.parent.mkdir()
+    for suffix in ("db", "ops.db"):
+        source = ops_path(written) if suffix == "ops.db" else written
+        target = ops_path(both) if suffix == "ops.db" else both
+        target.write_bytes(source.read_bytes())
+    restored = connect(both)
+    try:
+        assert accounts.count_users(restored) == 1
+        assert [row["action"] for row in restored.execute("SELECT action FROM ops.audit_log")] == ["user_created"]
+    finally:
+        restored.close()
