@@ -13,7 +13,7 @@ import ipaddress
 import json
 import sqlite3
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
 from . import accounts
 
@@ -24,18 +24,23 @@ STIX_SPEC_VERSION = "2.1"
 HASH_ALGORITHM = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}
 
 
-def _stix_indicator_type(entity_type: str, value: str) -> str:
-    if entity_type == "ip":
-        return "ipv6-addr" if ipaddress.ip_address(value).version == 6 else "ipv4-addr"
-    if entity_type == "hash":
-        return "file"  # the pattern names the hash algorithm
-    if entity_type in ("domain", "host"):
-        return "domain-name"
-    if entity_type == "url":
-        return "url"
-    if entity_type == "email":
-        return "email-addr"
-    return "user-account"
+def _stix_timestamp(value: str) -> str:
+    """A STIX 2.1 timestamp: UTC with a Z suffix and milliseconds, e.g. 2026-10-14T06:00:00.000Z (issue #311).
+
+    The index stores `datetime.isoformat()`, which ends in `+00:00`. STIX 2.1 mandates the Z form, and strict
+    consumers reject a bundle that breaks it.
+    """
+    text = (value or "").strip()
+    if not text:
+        return "1970-01-01T00:00:00.000Z"
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    parsed = parsed.astimezone(UTC)
+    return parsed.strftime("%Y-%m-%dT%H:%M:%S.") + f"{parsed.microsecond // 1000:03d}Z"
 
 
 def _stix_pattern(entity_type: str, value: str) -> str:
@@ -150,12 +155,15 @@ def entities_stix(rows: list[dict]) -> bytes:
             "type": "indicator",
             "spec_version": STIX_SPEC_VERSION,
             "id": f"indicator--{uuid.uuid5(uuid.NAMESPACE_URL, f'chronicle:ioc:{row['type']}:{row['value']}')}",
-            "created": row["first_seen"],
-            "modified": row["last_seen"],
-            "valid_from": row["first_seen"],
+            "created": _stix_timestamp(row["first_seen"]),
+            "modified": _stix_timestamp(row["last_seen"]),
+            "valid_from": _stix_timestamp(row["first_seen"]),
             "pattern": _stix_pattern(row["type"], row["value"]),
             "pattern_type": "stix",
-            "indicator_types": [_stix_indicator_type(row["type"], row["value"])],
+            # indicator_types describes what kind of indicator this is, not which SCO it points at: the SCO
+            # class belongs to the pattern. STIX 2.1 calls it an open vocabulary, so one honest value fits
+            # every row (issue #311).
+            "indicator_types": ["malicious-activity"],
             "x_chronicle_first_seen": row["first_seen"],
             "x_chronicle_last_seen": row["last_seen"],
             "x_chronicle_events": row["events"],
