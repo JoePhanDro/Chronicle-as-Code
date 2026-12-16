@@ -8,7 +8,7 @@ Decisions:
 - A deletion on one side and a change on the other is a conflict, not a silent deletion.
 - Events keep the order of our side; events only the other side added follow, in its order.
 - A link (refs) removed by either side is removed. Links never conflict. The same holds for the techniques of an event.
-- Comments of our side stay. Comments that only the other side has are not carried over.
+- comments and other per-event fields follow the field rules above like every other field.
 
 Git setup for a data repository (per clone, git does not share it):
 
@@ -54,7 +54,10 @@ TOPIC_FIELDS = ("title", "kind", "summary")
 BLOCK_FIELDS = ("reporting", "notifications", "incident")
 EVENT_FIELDS = tuple(name for name in Event.model_fields if name != "key")
 TASK_FIELDS = tuple(name for name in Task.model_fields if name != "key")
-SET_FIELDS = ("techniques", "entities")  # merged like refs: what either side adds is in, what either side removes is out
+# Merged like refs: what either side adds is in, what either side removes is out. ADR 0017, point 3 names
+# triggered_by explicitly; tags is a set in the model for the same reason (order and repeats carry no
+# meaning), so two analysts tagging the same event must not conflict (issue #299).
+SET_FIELDS = ("techniques", "entities", "triggered_by", "tags")
 
 
 class MergeConflict(Exception):
@@ -87,11 +90,20 @@ def _merge_block(name: str, base, ours, theirs, problems: list[str]):
     if base == theirs:
         return ours
     model = type(ours)
-    # a missing block on the base side counts as an empty block, so defaults do not count as a change
-    base = base if base is not None else model()
+    # A missing block on the base side counts as "every field still at its default", so a default on one side
+    # is not a change. The defaults are read from the model instead of instantiating it: Reporting has the
+    # required fields regulation and known_at, and Notifications requires a channel, so `model()` raised a
+    # ValidationError outside the try block below and the driver crashed instead of reporting a conflict
+    # (issue #295).
+    defaults = _field_defaults(model)
     values = {
-        field: _three_way(getattr(base, field), getattr(ours, field), getattr(theirs, field),
-                          f"topic.{name}.{field}", problems)
+        field: _three_way(
+            (base.model_dump()[field] if base is not None else defaults[field]),
+            getattr(ours, field),
+            getattr(theirs, field),
+            f"topic.{name}.{field}",
+            problems,
+        )
         for field in model.model_fields
     }
     try:
@@ -99,6 +111,19 @@ def _merge_block(name: str, base, ours, theirs, problems: list[str]):
     except ValidationError as exc:
         problems.append(f"topic.{name}: {describe_validation_error(exc)}")
         return ours
+
+
+def _field_defaults(model) -> dict:
+    """The default of every field of a model, without constructing it (see _merge_block, issue #295)."""
+    values = {}
+    for name, field in model.model_fields.items():
+        if field.default_factory is not None:
+            values[name] = field.default_factory()
+        elif field.is_required():
+            values[name] = None  # nothing on the base side: only a real change can produce a value
+        else:
+            values[name] = field.default
+    return values
 
 
 def _merge_topic(base: Topic | None, ours: Topic, theirs: Topic, problems: list[str]) -> Topic:
