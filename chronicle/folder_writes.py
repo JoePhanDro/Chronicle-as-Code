@@ -16,6 +16,8 @@ from .store import (
     folder_lock,
     restore_file,
     set_ref_in_file,
+    start_recording_writes,
+    stop_recording_writes,
 )
 
 
@@ -30,37 +32,50 @@ def recorded_version(conn: sqlite3.Connection, path: str) -> str:
 def all_or_nothing(data_dir: Path) -> Iterator[list[Path]]:
     """Run a change of the data folder as one step: the files are written, the index follows (ADR 0008).
 
-    If anything fails, the topic files go back to how they were read and the files the block created are removed.
-    The yielded list collects those created files. An index that refuses the folder is reported as Invalid.
+    If anything fails, the files this block wrote go back to how they were read, and the files it created are
+    removed. The yielded list collects those created files. An index that refuses the folder is reported as Invalid.
     The folder stays locked for the whole block: a change that runs meanwhile would otherwise be taken back by the
     rollback of this one (issue #126).
+
+    The rollback only touches files this block wrote (issue #298). The lock holds between Chronicle processes only;
+    an editor, a `git pull`, a sync client or a generator does not take it. A file that merely appeared in the folder
+    while the block ran belongs to one of them and is left alone, instead of being deleted or overwritten with the
+    state from the start of the block.
     """
     with folder_lock(data_dir):
-        before = {path: path.read_bytes() for pattern in TOPIC_FILE_PATTERNS for path in data_dir.rglob(pattern)}
+        before = {path.absolute(): path.read_bytes()
+                  for pattern in TOPIC_FILE_PATTERNS for path in data_dir.rglob(pattern)}
         created: list[Path] = []
+        written = start_recording_writes()
         try:
             yield created
         except StoreError as exc:
-            _restore_folder(data_dir, before, created)
+            _restore_folder(before, written, created)
             raise Invalid(str(exc)) from exc
         except TimelineError as exc:
-            _restore_folder(data_dir, before, created)
+            _restore_folder(before, written, created)
             raise Invalid(f"Nichts wurde geändert, weil der Datenordner nicht gültig ist:\n{exc}") from exc
         except BaseException:
-            _restore_folder(data_dir, before, created)
+            _restore_folder(before, written, created)
             raise
+        finally:
+            stop_recording_writes()
 
 
-def _restore_folder(data_dir: Path, before: Mapping[Path, bytes], created: Sequence[Path]) -> None:
-    for path in created:
+def _restore_folder(before: Mapping[Path, bytes], written: Mapping[str, str], created: Sequence[Path]) -> None:
+    """Put back what this block wrote and remove what it created — nothing else."""
+    # A restore is a write of its own, so stop recording before the first one.
+    stop_recording_writes()
+    untouched = {path.absolute() for path in created}
+    for name in written:
+        path = Path(name)
+        if path in before:
+            if not path.exists() or path.read_bytes() != before[path]:
+                restore_file(path, before[path])
+        else:
+            untouched.add(path)
+    for path in untouched:
         path.unlink(missing_ok=True)
-    for pattern in TOPIC_FILE_PATTERNS:
-        for path in data_dir.rglob(pattern):
-            if path not in before:
-                path.unlink(missing_ok=True)
-    for path, data in before.items():
-        if not path.exists() or path.read_bytes() != data:
-            restore_file(path, data)
 
 
 def linked_elsewhere(conn: sqlite3.Connection, key: str) -> list[str]:

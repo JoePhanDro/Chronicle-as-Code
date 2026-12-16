@@ -20,6 +20,7 @@ import stat
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import yaml
@@ -430,6 +431,22 @@ def write_new_file(path: Path, data: bytes, *, root: Path) -> None:
     _atomic_write(path, data)
 
 
+# Which files the current change block wrote (issue #298). The rollback has to know what it may put back or remove;
+# a file that merely appeared in the folder meanwhile may belong to an editor, a `git pull` or a generator.
+_written_in_block: ContextVar[dict[str, str] | None] = ContextVar("chronicle_written", default=None)
+
+
+def start_recording_writes() -> dict[str, str]:
+    """Start recording the files this change block writes, keyed by absolute path."""
+    recording: dict[str, str] = {}
+    _written_in_block.set(recording)
+    return recording
+
+
+def stop_recording_writes() -> None:
+    _written_in_block.set(None)
+
+
 _thread_locks: dict[str, threading.Lock] = {}
 _thread_locks_guard = threading.Lock()
 _held = threading.local()
@@ -602,6 +619,9 @@ def _atomic_write(path: Path, data: bytes) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    recording = _written_in_block.get()
+    if recording is not None:
+        recording[str(path.absolute())] = hashlib.sha256(data).hexdigest()
 
 
 def _document(timeline: Timeline) -> dict:
