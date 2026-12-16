@@ -9,7 +9,7 @@ starlette==1.10.0
 markupsafe==3.0.4
 uvicorn==0.54.0
 argon2-cffi==25.1.0
-python-multipart==0.0.33
+python-multipart==0.0.34
 markdown-it-py==4.3.0
 nh3==0.3.8
 reportlab==5.1.3
