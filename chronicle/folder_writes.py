@@ -42,7 +42,7 @@ def all_or_nothing(data_dir: Path) -> Iterator[list[Path]]:
     while the block ran belongs to one of them and is left alone, instead of being deleted or overwritten with the
     state from the start of the block.
     """
-    with folder_lock(data_dir):
+    with _folder_lock_or_message(data_dir):
         before = {path.absolute(): path.read_bytes()
                   for pattern in TOPIC_FILE_PATTERNS for path in data_dir.rglob(pattern)}
         created: list[Path] = []
@@ -55,11 +55,34 @@ def all_or_nothing(data_dir: Path) -> Iterator[list[Path]]:
         except TimelineError as exc:
             _restore_folder(before, written, created)
             raise Invalid(f"Nichts wurde geändert, weil der Datenordner nicht gültig ist:\n{exc}") from exc
+        except OSError as exc:
+            # Full disk, a read-only mount, an I/O error on a share, too many open files (issue #306). The rollback
+            # has already put the files back, so the only thing missing was a message the operator can act on.
+            _restore_folder(before, written, created)
+            raise Invalid(_write_problem(exc)) from exc
         except BaseException:
             _restore_folder(before, written, created)
             raise
         finally:
             stop_recording_writes()
+
+
+@contextmanager
+def _folder_lock_or_message(data_dir: Path) -> Iterator[None]:
+    """Take the folder lock, and report a folder that cannot even be opened as Invalid instead of OSError."""
+    try:
+        with folder_lock(data_dir):
+            yield
+    except OSError as exc:
+        raise Invalid(_write_problem(exc)) from exc
+
+
+def _write_problem(exc: OSError) -> str:
+    """A message for a failing write that names the file and the reason instead of a stack trace (issue #306)."""
+    name = exc.filename or (exc.filename2 if isinstance(exc.filename2, str) else None)
+    reason = exc.strerror or exc.__class__.__name__
+    where = f" ({name})" if name else ""
+    return f"Nichts wurde geändert: Der Datenordner ließ sich nicht schreiben{where}: {reason}."
 
 
 def _restore_folder(before: Mapping[Path, bytes], written: Mapping[str, str], created: Sequence[Path]) -> None:

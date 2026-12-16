@@ -211,3 +211,32 @@ def test_a_failing_change_takes_back_its_own_write_and_nothing_else(folder, conn
 
     assert other.read_bytes() == before
     assert foreign.read_bytes() == edited_from_outside
+
+
+def test_a_read_only_folder_gives_a_message_instead_of_a_server_error(folder, conn):
+    """A failing write names the file and the reason, and changes nothing (issue #306).
+
+    A full disk, a read-only mount or an I/O error on a share used to surface as an unhandled OSError, which the
+    route layer turned into 500 with a traceback in the log.
+    """
+    from chronicle.models import Event
+
+    before = snapshot(folder)
+    folder.chmod(0o500)  # read and search, no write
+    try:
+        with pytest.raises(Invalid) as failure:
+            repository.create_event(
+                conn,
+                Event.model_validate({"key": "schreibfehler", "t0": "2026-11-08T10:00:00+01:00",
+                                      "phase": "Activity", "actor": "Analyst", "action": "Test",
+                                      "status": "open"}),
+                ["inc-2026-042"], actor_id=None, ip="test", data_dir=folder,
+            )
+    finally:
+        folder.chmod(0o700)
+
+    message = str(failure.value)
+    assert "ließ sich nicht schreiben" in message
+    assert "Permission denied" in message or "Read-only file system" in message
+    assert repository.get_event(conn, "schreibfehler") is None
+    assert snapshot(folder) == before
