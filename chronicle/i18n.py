@@ -35,6 +35,7 @@ EN: dict[str, str] = {
     "Abgleichen": "Sync",
     "Verwaltung": "Admin",
     "Benutzer": "Users",
+    "Konto der Lesesperre, hier nicht änderbar": "Reading lock account, not editable here",
     "Audit-Log": "Audit log",
     "Konto": "Account",
     "Einstellungen": "Settings",

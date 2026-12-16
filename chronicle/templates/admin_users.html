@@ -27,6 +27,9 @@
           <div class="font-medium text-slate-100">{{ account.username }}</div>
           <div class="text-xs text-slate-500">seit {{ account.created_at }}</div>
         </td>
+        {% if account.reserved %}
+        <td class="px-4 py-3 text-xs text-slate-400" colspan="2">{{ t("Konto der Lesesperre, hier nicht änderbar") }}</td>
+        {% else %}
         <td class="px-4 py-3">
           <form method="post" action="/admin/users/{{ account.id }}" class="flex flex-wrap items-center gap-2">
             <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}">
@@ -49,6 +52,7 @@
             <button type="submit" class="{{ button_class }}">{{ t("Setzen") }}</button>
           </form>
         </td>
+        {% endif %}
         <td class="px-4 py-3">
           <form method="post" action="/admin/users/{{ account.id }}/unlock">
             <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}">

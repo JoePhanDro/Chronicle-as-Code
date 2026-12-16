@@ -90,7 +90,11 @@ def get_user_by_name(conn: sqlite3.Connection, username: str) -> sqlite3.Row | N
 
 
 def list_users(conn: sqlite3.Connection) -> list[dict]:
-    return [dict(row) for row in conn.execute(f"SELECT {USER_COLUMNS} FROM users ORDER BY id").fetchall()]
+    """All accounts. `reserved` marks the account the reading lock owns, which no admin may change (issue #302)."""
+    users = [dict(row) for row in conn.execute(f"SELECT {USER_COLUMNS} FROM users ORDER BY id").fetchall()]
+    for user in users:
+        user["reserved"] = user["username"].lower() in RESERVED_USERNAMES
+    return users
 
 
 def count_users(conn: sqlite3.Connection) -> int:

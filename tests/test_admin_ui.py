@@ -239,3 +239,47 @@ def test_the_tombstone_page_no_longer_exists(api_client):
     admin = api_client("admin")
     assert admin.get("/admin/grabsteine").status_code == 404
     assert "grabsteine" not in admin.get("/").text
+
+
+def test_the_reading_lock_account_cannot_be_changed_by_an_admin(tmp_path):
+    """The app owns this account; a password or role set here survives every lock rotation (issue #302).
+
+    With `role=admin` on top, everyone who knows the shared lock password would have admin rights.
+    """
+    from fastapi.testclient import TestClient
+
+    from chronicle import accounts, reading_lock, security
+    from chronicle.db import connect
+    from tests.conftest import app_for
+
+    path = tmp_path / "lock-account.db"
+    conn = connect(path)
+    admin_id = accounts.create_user(conn, "root", security.hash_password(PASSWORD), "admin")
+    reading_lock.set_lock(conn, security.hash_password(PASSWORD), actor_id=admin_id, ip="test")
+    guest = accounts.get_user_by_name(conn, accounts.GUEST_USERNAME)
+    assert guest is not None
+    conn.close()
+
+    client = TestClient(app_for(path))
+    response = client.post("/api/v1/auth/login", json={"username": "root", "password": PASSWORD})
+    csrf = response.json()["csrf_token"]
+
+    # the API refuses both a new role and a new password
+    for body in ({"role": "admin"}, {"password": "ein ganz neues passwort"}):
+        answer = client.patch(f"/api/v1/users/{guest['id']}", json=body, headers={"X-CSRF-Token": csrf})
+        assert answer.status_code == 422, (body, answer.text)
+
+    # and the page does not offer the forms for that row
+    page = client.get("/admin/users")
+    assert "Konto der Lesesperre" in page.text
+    assert f'action="/admin/users/{guest["id"]}/password"' not in page.text
+
+    # the account is unchanged
+    conn = connect(path)
+    try:
+        stored = accounts.get_user(conn, guest["id"])
+        assert stored["role"] == "viewer" and stored["active"] == 1
+        # the password still comes from the lock, not from an admin
+        assert accounts.login_blocked(conn, accounts.GUEST_USERNAME, "203.0.113.1") is False
+    finally:
+        conn.close()
