@@ -1,27 +1,32 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@config "../../tailwind.config.js";
+
+/* Tailwind 4 leaves the placeholder colour to currentColor, so an empty field would look like a filled one. The
+   stylesheet shipped with Tailwind 3 used gray-400; it is pinned here instead of on each of the 29 inputs. */
+:root:root ::placeholder {
+  color: #9ca3af;
+}
 
 /* Markdown text (event details). Tailwind's prose-invert has fixed light colours; these follow the theme through
    the same variables as the rest of the interface, so text stays readable in light and dark. The doubled :root
    lifts the rule above .prose, which is emitted after this file. */
 :root:root .prose-chronicle {
-  --tw-prose-body: rgb(var(--slate-300));
-  --tw-prose-lead: rgb(var(--slate-300));
-  --tw-prose-links: rgb(var(--sky-300));
-  --tw-prose-headings: rgb(var(--white));
-  --tw-prose-bold: rgb(var(--white));
-  --tw-prose-counters: rgb(var(--slate-400));
-  --tw-prose-bullets: rgb(var(--slate-500));
-  --tw-prose-hr: rgb(var(--slate-700));
-  --tw-prose-quotes: rgb(var(--slate-200));
-  --tw-prose-quote-borders: rgb(var(--slate-600));
-  --tw-prose-captions: rgb(var(--slate-400));
-  --tw-prose-code: rgb(var(--white));
-  --tw-prose-pre-code: rgb(var(--slate-200));
-  --tw-prose-pre-bg: rgb(var(--slate-900));
-  --tw-prose-th-borders: rgb(var(--slate-600));
-  --tw-prose-td-borders: rgb(var(--slate-700));
+  --tw-prose-body: var(--slate-300);
+  --tw-prose-lead: var(--slate-300);
+  --tw-prose-links: var(--sky-300);
+  --tw-prose-headings: var(--white);
+  --tw-prose-bold: var(--white);
+  --tw-prose-counters: var(--slate-400);
+  --tw-prose-bullets: var(--slate-500);
+  --tw-prose-hr: var(--slate-700);
+  --tw-prose-quotes: var(--slate-200);
+  --tw-prose-quote-borders: var(--slate-600);
+  --tw-prose-captions: var(--slate-400);
+  --tw-prose-code: var(--white);
+  --tw-prose-pre-code: var(--slate-200);
+  --tw-prose-pre-bg: var(--slate-900);
+  --tw-prose-th-borders: var(--slate-600);
+  --tw-prose-td-borders: var(--slate-700);
 }
 :root:root .prose-chronicle h1,
 :root:root .prose-chronicle h2,
@@ -36,7 +41,7 @@
 :root:root .prose-chronicle h3 { font-size: 1em; }
 :root:root .prose-chronicle > :first-child { margin-top: 0; }
 :root:root .prose-chronicle code {
-  background: rgb(var(--slate-800) / .6);
+  background: color-mix(in srgb, var(--slate-800) 60%, transparent);
   padding: 1px 5px;
   border-radius: 6px;
 }
@@ -47,7 +52,7 @@
 
 /* One focus ring for every control, in the interface accent. The doubled :root lifts it above Tailwind's focus:outline-none (0,2,0), which is emitted after this file. */
 :root:root :focus-visible {
-  outline: 2px solid rgb(var(--sky-400));
+  outline: 2px solid var(--sky-400);
   outline-offset: 2px;
 }
 :root:root input:focus-visible,
