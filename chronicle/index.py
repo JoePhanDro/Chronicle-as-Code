@@ -72,17 +72,19 @@ def _replace_import_evidence(
     )
     conn.execute("DELETE FROM evidence WHERE event_pk = ?", (event_pk,))
     for item in event.evidence:
+        # A file that is not on this device keeps its row with no size, type and checksum: the event still names
+        # it, and the next full index fills the row in as soon as the file is there (issue #296).
         blob = blobs.get(item.file)
-        if blob is None:
-            raise ValueError(f"Evidence-Datei fehlt für Event {event.key!r}: {item.file!r}")
         conn.execute(
             """
             INSERT INTO evidence (event_pk, file, type, description, mime, size, sha256)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (event_pk, item.file, item.type, item.description, blob.mime, blob.size, blob.sha256),
+            (event_pk, item.file, item.type, item.description,
+             blob.mime if blob else None, blob.size if blob else None, blob.sha256 if blob else None),
         )
-    after = sorted((item.file, item.type, item.description, blobs[item.file].sha256) for item in event.evidence)
+    after = sorted((item.file, item.type, item.description, blobs[item.file].sha256 if item.file in blobs else None)
+                   for item in event.evidence)
     return before != after
 
 
@@ -177,7 +179,11 @@ def reindex(conn: sqlite3.Connection, data_dir: Path, known_keys: Collection[str
         return _unchanged_reports(conn)
     if known_keys is None:
         known_keys = {row["key"] for row in conn.execute("SELECT key FROM events")}
-    return build_index(conn, data_dir, load_named_folder(data_dir, known_keys=known_keys))
+    # A missing attachment is not fatal here: it would block every write that rebuilds the index, while
+    # ADR 0008 expects a device without the attachments to keep working (issue #296). `chronicle check`
+    # still reports it.
+    return build_index(conn, data_dir,
+                       load_named_folder(data_dir, known_keys=known_keys, skip_missing_evidence=True))
 
 
 def _folder_is_unchanged(conn: sqlite3.Connection, data_dir: Path) -> bool:

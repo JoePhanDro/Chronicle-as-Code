@@ -140,11 +140,16 @@ def decode_topic_bytes(data: bytes, where: str) -> str:
         raise TimelineError(f"{one_line(where)}: Datei ist kein gültiges UTF-8 (Byte {exc.start})") from exc
 
 
-def load_evidence(timeline: Timeline, base_dir: Path) -> dict[str, Blob]:
-    """Read and check every evidence file. Keys are the relative paths used in the YAML."""
+def load_evidence(timeline: Timeline, base_dir: Path, *, skip_missing: bool = False) -> dict[str, Blob]:
+    """Read and check every evidence file. Keys are the relative paths used in the YAML.
+
+    With `skip_missing` an attachment that is not there is left out instead of failing the file (issue #296). A
+    device that does not have the attachments yet can then still read and write the folder, which is what ADR 0008
+    describes ("a device without synced attachments shows events with missing evidence").
+    """
     blobs: dict[str, Blob] = {}
     problems: list[str] = []
-    for relative, source in collect_evidence(timeline, base_dir).items():
+    for relative, source in collect_evidence(timeline, base_dir, skip_missing=skip_missing).items():
         with source.open("rb") as handle:
             data = handle.read(MAX_READ_BYTES)
         try:
@@ -157,10 +162,11 @@ def load_evidence(timeline: Timeline, base_dir: Path) -> dict[str, Blob]:
     return blobs
 
 
-def collect_evidence(timeline: Timeline, base_dir: Path) -> dict[str, Path]:
+def collect_evidence(timeline: Timeline, base_dir: Path, *, skip_missing: bool = False) -> dict[str, Path]:
     """Map each evidence path (relative, posix) to its absolute source file.
 
-    Evidence must exist, be no link and lie inside base_dir.
+    Evidence must exist, be no link and lie inside base_dir. With `skip_missing` a file that does not exist is
+    skipped instead of reported (issue #296); a link or a path outside the folder is always a problem.
     """
     base = base_dir.resolve()
     found: dict[str, Path] = {}
@@ -176,6 +182,8 @@ def collect_evidence(timeline: Timeline, base_dir: Path) -> dict[str, Path]:
             elif not source.is_relative_to(base):
                 problems.append(f"{event.key}: '{item.file}' liegt außerhalb des Timeline-Ordners")
             elif not source.is_file():
+                if skip_missing:
+                    continue
                 problems.append(f"{event.key}: Datei fehlt: '{item.file}'")
             else:
                 found[item.file] = source

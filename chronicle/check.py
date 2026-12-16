@@ -23,12 +23,15 @@ def load_folder(
 
 
 def load_named_folder(
-    data_dir: Path, *, evidence: bool = True, known_keys: Collection[str] = ()
+    data_dir: Path, *, evidence: bool = True, known_keys: Collection[str] = (),
+    skip_missing_evidence: bool = False,
 ) -> list[tuple[str, Timeline, dict[str, Blob]]]:
     """Read and check every topic file below data_dir. Each item carries the file name relative to data_dir.
 
     `known_keys` are event keys that exist outside the folder (the importer passes the keys already in the
     database). With `evidence=False` the attachments are not required, which the CI needs because they are not in git.
+    With `skip_missing_evidence` a named attachment that is not there is skipped instead of reported; the index
+    uses that so one missing file cannot block every write (issue #296). `chronicle check` stays strict.
     Raises CheckFailed with all problems found.
     """
     problems = root_problems(data_dir)
@@ -53,7 +56,7 @@ def load_named_folder(
         blobs: dict[str, Blob] = {}
         if evidence:
             try:
-                blobs = load_evidence(timeline, data_dir)
+                blobs = load_evidence(timeline, data_dir, skip_missing=skip_missing_evidence)
             except TimelineError as exc:
                 problems.append(str(exc))
         items.append((name, timeline, blobs))

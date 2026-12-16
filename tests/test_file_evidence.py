@@ -115,3 +115,32 @@ def test_the_api_uploads_and_deletes_an_attachment_in_file_mode(tmp_path, folder
     deleted = client.delete(f"/api/v1/evidence/{uploaded.json()['id']}")
     assert deleted.status_code == 204, deleted.text
     assert not (folder / "evidence" / "analysis" / "api.png").exists()
+
+
+def test_a_missing_attachment_does_not_block_a_write(folder, conn):
+    """A device without the attachments keeps working; check still reports the file (issue #296).
+
+    ADR 0008 says a device without synced attachments "shows events with missing evidence". The index insisted on
+    the file being there, so one missing file made every write that rebuilds the index fail — creating an event,
+    linking one, a task, a topic change and "Neu laden".
+    """
+    from chronicle.check import check_folder
+
+    missing = folder / "evidence" / "siem-alert.png"
+    assert missing.is_file()
+    missing.unlink()
+
+    # the write path keeps working
+    repository.create_event(conn, Event.model_validate({
+        "key": "nach-fehlen", "t0": "2026-11-08T10:00:00+01:00", "phase": "Activity", "actor": "Analyst",
+        "action": "Trotz fehlendem Anhang", "status": "open"}),
+        ["inc-2026-042"], actor_id=None, ip="test", data_dir=folder)
+    assert repository.get_event(conn, "nach-fehlen") is not None
+
+    # the missing file keeps its row, so the event still names it, and the next index fills it in
+    evidence = [item for item in repository.get_event(conn, "siem-alert")["evidence"] if item["file"] == "evidence/siem-alert.png"]
+    assert len(evidence) == 1 and evidence[0]["sha256"] is None
+
+    # chronicle check stays strict: it reports the file
+    problems = check_folder(folder)
+    assert any("Datei fehlt" in problem for problem in problems), problems
