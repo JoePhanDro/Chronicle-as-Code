@@ -77,6 +77,14 @@ def update_account(
     password: str | None = None,
 ) -> dict:
     target = accounts.get_user(conn, user_id)
+    if target is not None and target["username"].lower() in accounts.RESERVED_USERNAMES:
+        # The reading lock owns this account (ADR 0007): its password comes from the shared lock password and is
+        # rotated with it, so a password or role set here would outlive every rotation — and `role=admin` would
+        # hand the admin area to everyone who knows the shared lock password (issue #302).
+        raise repository.Invalid(
+            f"Das Konto {target['username']!r} gehört zur Lesesperre und lässt sich hier nicht ändern. "
+            "Das Sperr-Passwort setzt man unter Einstellungen."
+        )
     if target is None:
         raise repository.NotFound("Benutzer nicht gefunden")
 
@@ -102,6 +110,14 @@ def update_account(
 def unlock_account(conn: sqlite3.Connection, actor_id: int, user_id: int, ip: str) -> None:
     """Lift the login lock of one account for all clients. Locks by client address expire on their own."""
     target = accounts.get_user(conn, user_id)
+    if target is not None and target["username"].lower() in accounts.RESERVED_USERNAMES:
+        # The reading lock owns this account (ADR 0007): its password comes from the shared lock password and is
+        # rotated with it, so a password or role set here would outlive every rotation — and `role=admin` would
+        # hand the admin area to everyone who knows the shared lock password (issue #302).
+        raise repository.Invalid(
+            f"Das Konto {target['username']!r} gehört zur Lesesperre und lässt sich hier nicht ändern. "
+            "Das Sperr-Passwort setzt man unter Einstellungen."
+        )
     if target is None:
         raise repository.NotFound("Benutzer nicht gefunden")
     accounts.clear_account_failures(conn, target["username"])

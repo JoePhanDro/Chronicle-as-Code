@@ -18,8 +18,10 @@ import os
 import secrets
 import stat
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import yaml
@@ -99,7 +101,7 @@ def write_timeline(path: Path, timeline: Timeline, *, expected_version: str | No
     _verify_read_back(text, timeline)
     with folder_lock(path.parent):
         _check_version(path, expected_version)
-        _atomic_write(path, text.encode("utf-8"))
+        _atomic_write(path, text.encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -133,7 +135,7 @@ def update_event_in_file(path: Path, key: str, event: Event, *, expected_version
         except YamlRejected as exc:
             raise StoreError(f"Die Datei würde mit dieser Änderung die Grenzen überschreiten: {exc}. "
                              "Es wird nichts geschrieben.") from exc
-        _atomic_write(path, new_text.encode("utf-8"))
+        _atomic_write(path, new_text.encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -222,7 +224,7 @@ def update_topic_in_file(path: Path, topic: Topic, *, expected_version: str) -> 
         _yaml().dump(document, stream)
 
         _verify_read_back(stream.getvalue(), current.model_copy(update={"topic": topic}))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -253,7 +255,7 @@ def set_tasks_in_file(path: Path, tasks: list, *, expected_version: str) -> str:
         stream = io.StringIO()
         _yaml().dump(document, stream)
         _verify_read_back(stream.getvalue(), current.model_copy(update={"tasks": list(tasks)}))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -272,7 +274,7 @@ def add_event_to_file(path: Path, event: Event, *, expected_version: str) -> str
         _yaml().dump(document, stream)
 
         _verify_read_back(stream.getvalue(), current.model_copy(update={"events": [*current.events, event]}))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -295,7 +297,7 @@ def remove_event_from_file(path: Path, key: str, *, expected_version: str) -> st
         _verify_read_back(stream.getvalue(), current.model_copy(update={
             "events": [known for known in current.events if known.key != key],
         }))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -324,7 +326,7 @@ def set_ref_in_file(path: Path, key: str, *, present: bool, expected_version: st
         _yaml().dump(document, stream)
 
         _verify_read_back(stream.getvalue(), current.model_copy(update={"refs": refs}))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -349,7 +351,7 @@ def add_evidence_to_file(path: Path, event_key: str, item: dict, *, expected_ver
             known.model_copy(update={"evidence": [*known.evidence, added]}) if known.key == event_key else known
             for known in current.events
         ]}))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -372,7 +374,7 @@ def add_comment_to_file(path: Path, event_key: str, comment: dict, *, expected_v
             known.model_copy(update={"comments": [*known.comments, added]}) if known.key == event_key else known
             for known in current.events
         ]}))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -409,7 +411,7 @@ def remove_evidence_from_file(path: Path, event_key: str, file: str, *, expected
         _yaml().dump(document, stream)
 
         _verify_read_back(stream.getvalue(), _without_evidence(current, event_key, file))
-        _atomic_write(path, stream.getvalue().encode("utf-8"))
+        _atomic_write(path, stream.getvalue().encode("utf-8"), expect=expected_version)
     return file_version(path)
 
 
@@ -422,12 +424,33 @@ def write_new_file(path: Path, data: bytes, *, root: Path) -> None:
     """Write a binary file that must not exist yet (an attachment). Atomic, like the topic files.
 
     `root` is the data folder. No folder between it and the file may be a link, or the file would land outside.
+
+    The file and the folder it goes into are owner-only (0600, 0700). Attachments are the most sensitive content
+    of the system (ADR 0021), and the SQLite files are already created that way while `_atomic_write` leaves a new
+    file with the mode the umask gives it — typically 0644, readable by every local user (issue #307).
     """
     require_no_link(root, path.parent)
     if path.exists():
         raise StoreError(f"{path.name} existiert bereits.")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     _atomic_write(path, data)
+    path.chmod(0o600)
+
+
+# Which files the current change block wrote (issue #298). The rollback has to know what it may put back or remove;
+# a file that merely appeared in the folder meanwhile may belong to an editor, a `git pull` or a generator.
+_written_in_block: ContextVar[dict[str, str] | None] = ContextVar("chronicle_written", default=None)
+
+
+def start_recording_writes() -> dict[str, str]:
+    """Start recording the files this change block writes, keyed by absolute path."""
+    recording: dict[str, str] = {}
+    _written_in_block.set(recording)
+    return recording
+
+
+def stop_recording_writes() -> None:
+    _written_in_block.set(None)
 
 
 _thread_locks: dict[str, threading.Lock] = {}
@@ -575,12 +598,17 @@ def _text(value: str):
     return LiteralScalarString(value) if "\n" in value else value
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
+def _atomic_write(path: Path, data: bytes, *, expect: str | None = None) -> None:
     """Write path atomically: a new temporary file next to it, then rename. Never follows a link.
 
     The temporary name is random and the file is created exclusively (O_EXCL, O_NOFOLLOW), so a link that
     sits in the folder under any name is not written through. A target that is a link is refused. The file keeps its
     mode; a new file gets the mode the umask gives it (the open call applies it).
+
+    With `expect` the version of the target is compared again directly before the rename (issue #305). Parsing,
+    dumping and the read-back check take seconds on a large file, and an edit from outside that arrives in that
+    window used to be overwritten without a word. The folder is fsynced afterwards, so the rename itself survives a
+    power loss and not only its content.
     """
     try:
         existing = path.lstat()
@@ -598,10 +626,51 @@ def _atomic_write(path: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if expect is not None:
+            _check_version(path, expect)  # a change from outside since the first check is a conflict, not a loss
         os.replace(temporary, path)
+        _sync_directory(path.parent)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+    recording = _written_in_block.get()
+    if recording is not None:
+        recording[str(path.absolute())] = hashlib.sha256(data).hexdigest()
+
+
+def _sync_directory(folder: Path) -> None:
+    """Flush the folder entry after a rename, so the rename itself survives a crash (issue #305)."""
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        return  # a filesystem that cannot open a directory for fsync; the rename itself already happened
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
+def stale_temporary_files(data_dir: Path, *, min_age_seconds: float = 3600) -> list[Path]:
+    """Temporary files a killed write left behind (`.name.<hex>.tmp`), older than `min_age_seconds`.
+
+    They are invisible in Git (`.gitignore`) and were never cleaned up (issue #305). A recent one may belong to a
+    write that is still running, which is why only old ones are returned.
+    """
+    cutoff = time.time() - min_age_seconds
+    found = []
+    try:
+        candidates = [*data_dir.rglob(".*.tmp")]
+    except OSError:
+        return []
+    for path in candidates:
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                found.append(path)
+        except OSError:
+            continue
+    return sorted(found)
 
 
 def _document(timeline: Timeline) -> dict:

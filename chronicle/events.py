@@ -16,6 +16,7 @@ from .folder_writes import (
     linked_elsewhere,
     recorded_version,
     store_change,
+    remove_orphaned_attachments,
 )
 from . import notifications
 from .index import check_triggers, event_pk_of, event_values, reindex
@@ -113,12 +114,16 @@ def _create_in_folder(
 
 def _delete_in_folder(conn: sqlite3.Connection, key: str, data_dir: Path, actor_id: int, ip: str) -> None:
     path = file_of_event(conn, key)
+    attachments = [item["file"] for item in (get_event(conn, key) or {}).get("evidence", [])]
     with all_or_nothing(data_dir):
         # The links go first: an event without links is still valid, a link to a missing event is not.
         change_links(conn, key, add=set(), remove=set(linked_elsewhere(conn, key)), data_dir=data_dir)
         with store_change(path, "Nichts wurde gelöscht", also_invalid=(EventNotInFile,)):
             remove_event_from_file(data_dir / path, key, expected_version=recorded_version(conn, path))
         reindex(conn, data_dir)
+        # After the index has dropped the event, its attachments have no name left. Leaving them behind kept
+        # them in the vault repository and in its history (issue #300).
+        remove_orphaned_attachments(conn, attachments, data_dir)
     accounts.audit(conn, "event_deleted", user_id=actor_id, target=key, ip=ip)
 
 

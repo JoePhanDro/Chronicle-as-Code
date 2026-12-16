@@ -72,7 +72,7 @@ def test_delete_dialog_counts_the_evidence_files(api_client):
     upload = client.post("/events/lessons/evidence", data={"csrf_token": token, "type": "log"},
                          files={"file": ("a.log", b"zeile", "text/plain")}, follow_redirects=False)
     assert upload.status_code == 303
-    assert js("Dabei wird 1 Evidence-Datei entfernt.") in client.get("/events/lessons").text
+    assert js("Dabei wird 1 Evidence-Datei entfernt, sofern kein anderes Event sie nennt.") in client.get("/events/lessons").text
 
 
 def test_an_event_that_others_depend_on_has_no_delete_button_but_the_reason(api_client):

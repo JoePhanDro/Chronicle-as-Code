@@ -218,3 +218,48 @@ def test_bootstrap_admin_from_environment(tmp_path, monkeypatch):
     assert [user["username"] for user in accounts.list_users(conn)] == ["root"]
     assert accounts.list_users(conn)[0]["role"] == "admin"
     conn.close()
+
+
+def test_a_csrf_token_with_non_ascii_characters_is_rejected_not_a_server_error(client):
+    """A rejected token must always be 403, whatever the client sends (issue #308).
+
+    secrets.compare_digest raises TypeError for a str with non-ASCII characters; HTTP headers arrive
+    latin-1 decoded, so any byte above 0x7F turned the gate into a 500 with a traceback.
+    """
+    login_as(client, "anna")
+    # Raw bytes in the header: Starlette decodes them as latin-1, so the gate sees a non-ASCII str.
+    for sent in (b"\xc3\xa4", b"\xff\xfe\x80", b"x" * 64 + b"\x80"):
+        response = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": sent})
+        assert response.status_code == 403, sent
+    # The same value as a form field (UTF-8 decoded) on a page route.
+    response = client.post("/events/new", data={"csrf_token": "ä", "action": "x"}, follow_redirects=False)
+    assert response.status_code == 403
+
+
+def test_a_file_upload_in_the_csrf_field_is_rejected_not_a_server_error(client):
+    """A page form posts multipart, so the token field can arrive as an upload (issue #308)."""
+    login_as(client, "anna")
+    response = client.post(
+        "/events/new",
+        data={"csrf_token": "kein-token"},
+        files={"csrf_token": ("token.txt", b"kein-token", "text/plain")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "submitted, expected, equal",
+    [
+        ("abc", "abc", True),
+        (b"abc", "abc", True),
+        ("abc", "abd", False),
+        ("ä", "ä", True),          # both sides non-ASCII still compares
+        ("ä", "x", False),         # and never raises
+        ("", "", True),
+        (None, "abc", False),
+        (42, "abc", False),
+    ],
+)
+def test_tokens_equal_never_raises(submitted, expected, equal):
+    assert security.tokens_equal(submitted, expected) is equal

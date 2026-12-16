@@ -192,3 +192,74 @@ def test_git_reports_a_conflict_for_the_same_field(repo):
 
     assert result.returncode != 0
     assert "UU timeline.yaml" in git("status", "--porcelain").stdout
+
+
+# --- topic blocks that both sides add (issue #295) ---------------------------------------------
+
+
+def test_both_sides_adding_a_reporting_block_is_a_conflict_not_a_crash():
+    """`model()` for the missing base raised a ValidationError outside the try block (issue #295).
+
+    Reporting has the required fields regulation and known_at, so the driver crashed and `sync` reported
+    "the merge driver crashed", without a conflict list and without a way to resolve it.
+    """
+    head = ("topic:\n  key: inc-1\n  title: Vorfall\n  kind: incident\n"
+            "  reporting: {regulation: %s, known_at: 2026-11-08T10:00:00Z}\nevents: []\n")
+    base = "topic:\n  key: inc-1\n  title: Vorfall\n  kind: incident\nevents: []\n"
+    ours = head % "nis2"
+    theirs = head % "dora"
+
+    with pytest.raises(MergeConflict, match="topic.reporting.regulation"):
+        merge_texts(base, ours, theirs)
+
+
+def test_both_sides_adding_the_same_reporting_block_merges_cleanly():
+    head = ("topic:\n  key: inc-1\n  title: Vorfall\n  kind: incident\n"
+            "  reporting: {regulation: nis2, known_at: 2026-11-08T10:00:00Z}\nevents: []\n")
+    base = "topic:\n  key: inc-1\n  title: Vorfall\n  kind: incident\nevents: []\n"
+
+    merged = _read_model(merge_texts(base, head, head))
+
+    assert merged.topic.reporting.regulation == "nis2"
+
+
+def test_one_side_adds_the_reporting_block_without_a_conflict():
+    base = "topic:\n  key: inc-1\n  title: Vorfall\n  kind: incident\nevents: []\n"
+    ours = base
+    theirs = ("topic:\n  key: inc-1\n  title: Vorfall\n  kind: incident\n"
+              "  reporting: {regulation: nis2, known_at: 2026-11-08T10:00:00Z}\nevents: []\n")
+
+    merged = _read_model(merge_texts(base, ours, theirs))
+
+    assert merged.topic.reporting.regulation == "nis2"
+
+
+# --- set fields (issue #299, ADR 0017 point 3) -------------------------------------------------
+
+
+def test_both_sides_adding_a_tag_is_no_conflict():
+    ours = text(events=[event("e1", tags=["erste-analyse"]), event("e2", action="Zweiter Schritt")])
+    theirs = text(events=[event("e1", tags=["kunde-informiert"]), event("e2", action="Zweiter Schritt")])
+
+    merged = events_of(merge_texts(BASE, ours, theirs))
+
+    assert merged["e1"].tags == ["erste-analyse", "kunde-informiert"]
+
+
+def test_both_sides_adding_a_triggered_by_entry_is_no_conflict():
+    ours = text(events=[event("e1", triggered_by=["regel-a"]), event("e2", action="Zweiter Schritt")])
+    theirs = text(events=[event("e1", triggered_by=["regel-b"]), event("e2", action="Zweiter Schritt")])
+
+    merged = events_of(merge_texts(BASE, ours, theirs))
+
+    assert merged["e1"].triggered_by == ["regel-a", "regel-b"]
+
+
+def test_a_tag_removed_on_one_side_stays_removed():
+    base = text(events=[event("e1", tags=["alt", "bleibt"]), event("e2", action="Zweiter Schritt")])
+    ours = text(events=[event("e1", tags=["bleibt"]), event("e2", action="Zweiter Schritt")])
+    theirs = text(events=[event("e1", tags=["alt", "bleibt", "neu"]), event("e2", action="Zweiter Schritt")])
+
+    merged = events_of(merge_texts(base, ours, theirs))
+
+    assert merged["e1"].tags == ["bleibt", "neu"]

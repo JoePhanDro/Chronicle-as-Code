@@ -42,7 +42,7 @@ Danke, dass du mitmachen möchtest. Dieses Dokument beschreibt, wie wir arbeiten
 
 ## Sicherheit
 
-- **Keine Sicherheitslücken als öffentliches Issue melden.** Bitte den Repository-Owner direkt kontaktieren (GitHub-Profil von [@JoePhanDro](https://github.com/JoePhanDro)).
+- **Keine Sicherheitslücken als öffentliches Issue melden.** Meldeweg, unterstützte Stände und Ablauf stehen in [SECURITY.md](SECURITY.md).
 - Geheimnisse gehören nicht ins Repository. `.env`, Datenbanken und Evidence-Dateien mit echten Inhalten sind in `.gitignore` bzw. gehören nicht hinein.
 - Neue Abhängigkeiten auf feste Versionen pinnen. Dependabot prüft wöchentlich.
 - Base-Images im Dockerfile sind per Digest gepinnt. Ein Update ist eine bewusste Änderung.
@@ -52,7 +52,7 @@ Danke, dass du mitmachen möchtest. Dieses Dokument beschreibt, wie wir arbeiten
 
 Entscheidungen, die mehrere Teile betreffen oder schwer rückgängig zu machen sind, halten wir als ADR in [`docs/adr/`](docs/adr/) fest:
 
-1. Nimm die nächste freie Nummer in `docs/adr/` (zuletzt vergeben ist `0024`, siehe die Liste in `docs/adr/`).
+1. Nimm die nächste freie Nummer in `docs/adr/` (zuletzt vergeben ist `0031`, siehe die Liste in `docs/adr/`).
 2. Kopfzeilen: Titel, Status (`Vorgeschlagen`, `Akzeptiert`, `Ersetzt durch ...`), Datum, Bezug, dann Kontext, Entscheidung, Konsequenzen und offene Punkte. Vorlage: ADR 0002.
 3. Der ADR kommt in den gleichen PR wie die Umsetzung oder vorher als eigener Docs-PR.
 

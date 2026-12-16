@@ -1,6 +1,20 @@
+# Only what the Dockerfile copies is needed in the build context. Everything else is ignored, so secrets
+# (.env, the TLS key in certs/) never travel to the Docker daemon on a remote DOCKER_HOST.
 .git
+.github
 **/__pycache__
+.ruff_cache
+.pytest_cache
+.coverage
+.env
+.env.*
+certs/
 data/
 output/
+docs/
+tests/
+schema/
+deploy/
+scripts/
 *.md
 node_modules

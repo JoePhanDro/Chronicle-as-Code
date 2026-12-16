@@ -292,7 +292,7 @@
         <p class="mt-1 text-sm text-slate-400">Nicht löschbar: Dieses Event löst {{ effects | length }} {{ 'weiteres Event' if effects | length == 1 else 'weitere Events' }} aus ({% for other in effects %}<a href="/events/{{ other.key }}" class="text-sky-300 hover:underline">{{ other.key }}</a>{{ ', ' if not loop.last }}{% endfor %}). Zuerst dort den Verweis auf dieses Event entfernen, dann lässt es sich löschen.</p>
         {% else %}
         {% set evidence_count = event.evidence | length %}
-        {% set evidence_text = 'Dabei ' ~ ('wird 1 Evidence-Datei' if evidence_count == 1 else 'werden ' ~ evidence_count ~ ' Evidence-Dateien') ~ ' entfernt.' if evidence_count else 'Es hat keine Evidence-Dateien.' %}
+        {% set evidence_text = 'Dabei ' ~ ('wird 1 Evidence-Datei' if evidence_count == 1 else 'werden ' ~ evidence_count ~ ' Evidence-Dateien') ~ ' entfernt, sofern kein anderes Event sie nennt.' if evidence_count else 'Es hat keine Evidence-Dateien.' %}
         {% set restore_text = 'Die Datei des Topics ändert sich; den früheren Stand liefert Git.' %}
         <p class="mt-1 text-sm text-slate-400">{{ evidence_text }} {{ restore_text }}</p>
         <form method="post" action="/events/{{ event.key }}/delete" class="mt-3"

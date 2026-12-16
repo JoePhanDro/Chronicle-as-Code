@@ -73,7 +73,13 @@ def export_database(db_path: str | Path, out_dir: str | Path, data_dir: str | Pa
 def _build(conn, data_dir: Path | None = None) -> tuple[dict[str, bytes], ExportReport]:
     files: dict[str, bytes] = {}
     report = ExportReport()
-    for topic in repository.list_topics(conn):
+    # list_topics() carries the counts the topic list needs, not the full topic: the checklist tasks
+    # (ADR 0031) and the topic blocks are only in get_topic(). Export reads the full topic, so no field
+    # can go missing just because the list query does not select it (issue #293).
+    for listed in repository.list_topics(conn):
+        topic = repository.get_topic(conn, listed["key"])
+        if topic is None:  # deleted between the two statements
+            continue
         document, evidence = _topic_document(conn, topic, report, data_dir=data_dir)
         files.update(evidence)
         files[f"{topic['key']}.yaml"] = _yaml_bytes(document)

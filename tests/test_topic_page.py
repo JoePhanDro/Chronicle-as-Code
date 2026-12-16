@@ -177,7 +177,9 @@ def test_delete_dialog_names_the_events_the_evidence_and_the_way_back(api_client
     html = api_client("analyst").get("/topics/inc-2026-042").text  # file mode
     question = js("Topic „INC-2026-042: Ausnutzung von CVE-2026-XXXX“ (inc-2026-042) und 7 Events (analysis, containment, exploit, feed-cve, lessons …) löschen?\n\n")
     assert question in html
-    assert js("Die Datei des Topics wird gelöscht; den früheren Stand liefert Git, Evidence-Dateien bleiben im Ordner liegen.") in html
+    assert js("Die Datei des Topics wird gelöscht; den früheren Stand liefert Git.") in html
+    # the dialog must not promise a removal and a leftover in the same breath (issue #300)
+    assert "bleiben im Ordner liegen" not in html
 
 
 def test_a_topic_whose_events_trigger_events_elsewhere_has_no_delete_button_but_the_reason(api_client):

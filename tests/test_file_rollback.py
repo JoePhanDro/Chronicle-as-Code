@@ -164,3 +164,79 @@ def test_a_failed_change_does_not_take_a_parallel_change_back_out_of_the_folder(
 
     assert "key: neu-parallel" in (folder / "b.yaml").read_text(encoding="utf-8")
     assert repository.get_event(conn, "neu-parallel") is not None
+
+
+
+def test_a_failing_change_leaves_a_foreign_file_alone(folder, conn):
+    """The rollback deletes only files the block created (issue #298).
+
+    The folder lock holds between Chronicle processes only. An editor, a `git pull` or a sync client can put a
+    file into the folder while a block runs; a rollback that scanned the folder afterwards deleted it.
+    """
+    break_folder(folder)
+    foreign = folder / "fremdes-topic.yaml"
+    foreign_text = "topic: {key: fremd, title: Von außen, kind: special}\nevents: []\n"
+
+    from chronicle.folder_writes import all_or_nothing
+
+    with pytest.raises(Invalid):
+        with all_or_nothing(folder):
+            # comes from outside while the block runs, then the block fails
+            foreign.write_text(foreign_text, encoding="utf-8")
+            raise Invalid("abgebrochen")
+
+    assert foreign.is_file()
+    assert foreign.read_text(encoding="utf-8") == foreign_text
+
+
+def test_a_failing_change_takes_back_its_own_write_and_nothing_else(folder, conn):
+    """Our own write is rolled back, a change that did not go through the store is not overwritten."""
+    from chronicle import store
+    from chronicle.folder_writes import all_or_nothing
+
+    other = folder / "timeline.yaml"
+    before = other.read_bytes()
+    foreign = folder / "b.yaml"
+    foreign_before = foreign.read_bytes()
+    edited_from_outside = foreign_before + b"\n# nachgetragen\n"
+
+    with pytest.raises(Invalid):
+        with all_or_nothing(folder):
+            # a write of this block, recorded by the store
+            store.restore_file(other, b"topic: {key: kaputt}\n")
+            assert other.read_bytes() == b"topic: {key: kaputt}\n"
+            # a change that did not go through the store: not the block's own write
+            foreign.write_bytes(edited_from_outside)
+            raise Invalid("abgebrochen")
+
+    assert other.read_bytes() == before
+    assert foreign.read_bytes() == edited_from_outside
+
+
+def test_a_read_only_folder_gives_a_message_instead_of_a_server_error(folder, conn):
+    """A failing write names the file and the reason, and changes nothing (issue #306).
+
+    A full disk, a read-only mount or an I/O error on a share used to surface as an unhandled OSError, which the
+    route layer turned into 500 with a traceback in the log.
+    """
+    from chronicle.models import Event
+
+    before = snapshot(folder)
+    folder.chmod(0o500)  # read and search, no write
+    try:
+        with pytest.raises(Invalid) as failure:
+            repository.create_event(
+                conn,
+                Event.model_validate({"key": "schreibfehler", "t0": "2026-11-08T10:00:00+01:00",
+                                      "phase": "Activity", "actor": "Analyst", "action": "Test",
+                                      "status": "open"}),
+                ["inc-2026-042"], actor_id=None, ip="test", data_dir=folder,
+            )
+    finally:
+        folder.chmod(0o700)
+
+    message = str(failure.value)
+    assert "ließ sich nicht schreiben" in message
+    assert "Permission denied" in message or "Read-only file system" in message
+    assert repository.get_event(conn, "schreibfehler") is None
+    assert snapshot(folder) == before

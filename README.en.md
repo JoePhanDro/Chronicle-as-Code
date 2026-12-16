@@ -263,16 +263,25 @@ docker compose run --rm -v "$PWD/backup:/backup" --entrypoint python api \
 
 The `export` and `backup` folders must be writable by user `1000`, which runs the container. If not: `sudo chown 1000:1000 export backup`.
 
-**Restore** from a backup, only with the service stopped:
+**Restore** from a backup, only with the service stopped. A backup consists of **two** files, and both belong
+back, otherwise accounts, sessions and the audit log are missing:
 
 ```bash
+name=chronicle-JJJJMMTT-HHMMSS        # insert the desired timestamp
 docker compose stop api
 docker compose run --rm -v "$PWD/backup:/backup:ro" --entrypoint python api -c \
-  "import shutil; shutil.copyfile('/backup/chronicle-JJJJMMTT-HHMMSS.db', '/db/chronicle.db')"
+  "import shutil; [shutil.copyfile(f'/backup/{name}.{suffix}', f'/db/chronicle.{suffix}') for suffix in ('db', 'ops.db')]"
 docker compose up -d
 ```
 
-Replace the file name with the desired backup. The export is not a substitute for a backup. It provides content in readable form, not accounts or logs.
+The first file is the index, the second the operations file (`chronicle.ops.db`). An existing operations file
+is overwritten so that the index and the operations file come from the same state. If `/db` is empty (a new
+volume), the copy creates both files.
+
+Without the operations file Chronicle starts with an empty account store: `/setup` asks for a new admin and the
+audit log is gone. The index alone can be rebuilt from the topic files; the operations file cannot.
+
+The export is not a substitute for a backup. It provides content in readable form, not accounts or logs.
 
 ## Interface
 
@@ -311,7 +320,7 @@ There are no docs pages (`/docs`, `/redoc`, `/openapi.json`): they load scripts 
 | GET | `/admin/version` | admin | running version |
 | POST | `/auth/login` | public | JSON `{username, password}`, sets the session cookie |
 | POST | `/auth/logout` | signed in | ends the session |
-| POST | `/auth/password` | signed in | change own password, JSON `{current_password, new_password}`, ends other sessions |
+| POST | `/auth/password` | signed in | change own password, JSON `{current_password, new_password}`, ends all sessions and sets a new cookie |
 | GET | `/auth/me` | signed in | own account and CSRF token |
 | GET | `/topics` | signed in | all topics with event count |
 | GET | `/topics/{key}` | signed in | one topic |
@@ -357,6 +366,8 @@ Responses are JSON. There is no interactive API description yet.
 - The last active admin cannot be demoted or deactivated.
 - Every login, every failed attempt and every change to accounts or events lands in the audit log, without content. Attacker-influenced text (e.g. of the login) is capped and the table keeps only the last 100,000 entries; the action itself stays fully visible.
 - Both SQLite files (index and operations data) are created with owner-only permissions (0600). The default stack provides no API documentation (no `/docs`, `/redoc`, `/openapi.json`).
+
+A security vulnerability is not reported as a public issue; the reporting path and process are in [SECURITY.md](SECURITY.md).
 
 The default stack has no TLS and binds only to `127.0.0.1`. For operation in a network there is a Caddy proxy with HTTPS, described in [docs/betrieb-tls.md](docs/betrieb-tls.md) ([issue #35](https://github.com/JoePhanDro/Chronicle-as-Code/issues/35)).
 
@@ -431,7 +442,7 @@ The most important open points:
 
 - A report serves a topic without login once you have the file. It is a snapshot, not a live state ([#24](https://github.com/JoePhanDro/Chronicle-as-Code/issues/24)).
 - Mermaid diagrams need CDN access when displayed. Reports and static pages are therefore almost, but not fully, usable offline.
-- In file mode, attachments stay in the `evidence/` folder when an event or topic is deleted, and there is no restore in the UI. The previous version of the topic file comes from Git.
+- In file mode, deleting an event or topic removes the attachments that no event names afterwards; there is no restore in the UI. The previous version of the topic file comes from Git, and `chronicle check` reports orphaned files.
 
 Full list: [issues](https://github.com/JoePhanDro/Chronicle-as-Code/issues).
 
@@ -464,6 +475,11 @@ Full list: [issues](https://github.com/JoePhanDro/Chronicle-as-Code/issues).
   - [ADR 0024](docs/adr/0024-verschluesselung-der-eintraege.md): encryption of entries (decision: not for now, out of scope, [architecture](docs/architecture/vault-git.md))
   - [ADR 0025](docs/adr/0025-zeitraeume-und-entdeckungszeit.md): time ranges and detection time on events (proposal, [issue #208](https://github.com/JoePhanDro/Chronicle-as-Code/issues/208))
   - [ADR 0026](docs/adr/0026-mitre-attack-zuordnung.md): MITRE ATT&CK mapping on events (proposal, [issue #209](https://github.com/JoePhanDro/Chronicle-as-Code/issues/209))
+  - [ADR 0027](docs/adr/0027-event-tags-and-comments.md): tags and comments in topic files (accepted)
+  - [ADR 0028](docs/adr/0028-incident-klassifikation.md): incident classification on topic level (proposal)
+  - [ADR 0029](docs/adr/0029-getypte-entities-an-events.md): typed entities/IOCs on events (proposal)
+  - [ADR 0030](docs/adr/0030-ioc-export.md): IOC export as CSV and STIX 2.1 (proposal)
+  - [ADR 0031](docs/adr/0031-tasks-und-checklisten.md): tasks per topic and templates per incident type (proposal)
 - Notation of the topic files: [`docs/notation.md`](docs/notation.md). Product context and design system: [`PRODUCT.md`](PRODUCT.md) and [`DESIGN.md`](DESIGN.md).
 - How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md).
 

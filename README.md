@@ -264,16 +264,25 @@ docker compose run --rm -v "$PWD/backup:/backup" --entrypoint python api \
 
 Die Ordner `export` und `backup` müssen für den Benutzer `1000` beschreibbar sein, unter dem der Container läuft. Falls nicht: `sudo chown 1000:1000 export backup`.
 
-**Wiederherstellen** aus einem Backup, nur bei gestopptem Dienst:
+**Wiederherstellen** aus einem Backup, nur bei gestopptem Dienst. Ein Backup besteht aus **zwei** Dateien, und
+beide gehören zurück, sonst fehlen Konten, Sitzungen und Audit-Log:
 
 ```bash
+name=chronicle-JJJJMMTT-HHMMSS        # den gewünschten Zeitstempel einsetzen
 docker compose stop api
 docker compose run --rm -v "$PWD/backup:/backup:ro" --entrypoint python api -c \
-  "import shutil; shutil.copyfile('/backup/chronicle-JJJJMMTT-HHMMSS.db', '/db/chronicle.db')"
+  "import shutil; [shutil.copyfile(f'/backup/{name}.{suffix}', f'/db/chronicle.{suffix}') for suffix in ('db', 'ops.db')]"
 docker compose up -d
 ```
 
-Den Dateinamen ersetzt man durch das gewünschte Backup. Der Export ist kein Ersatz für ein Backup. Er stellt Inhalte in lesbarer Form bereit, nicht Konten oder Protokoll.
+Die erste Datei ist der Index, die zweite die Betriebsdatei (`chronicle.ops.db`). Eine bereits vorhandene
+Betriebsdatei wird dabei überschrieben, damit Index und Betriebsdatei aus demselben Stand kommen. Ist der
+Ordner `/db` leer (neues Volume), legt der Kopiervorgang beide Dateien an.
+
+Ohne die Betriebsdatei startet Chronicle mit leerer Kontenverwaltung: `/setup` verlangt einen neuen Admin, und
+das Audit-Log ist weg. Der Index allein lässt sich aus den Topic-Dateien neu aufbauen, die Betriebsdatei nicht.
+
+Der Export ist kein Ersatz für ein Backup. Er stellt Inhalte in lesbarer Form bereit, nicht Konten oder Protokoll.
 
 ## Oberfläche
 
@@ -312,7 +321,7 @@ Es gibt keine Doku-Seiten (`/docs`, `/redoc`, `/openapi.json`): Sie laden Skript
 | GET | `/admin/version` | admin | laufende Version |
 | POST | `/auth/login` | öffentlich | JSON `{username, password}`, setzt Sitzungscookie |
 | POST | `/auth/logout` | angemeldet | beendet die Sitzung |
-| POST | `/auth/password` | angemeldet | eigenes Passwort ändern, JSON `{current_password, new_password}`, beendet andere Sitzungen |
+| POST | `/auth/password` | angemeldet | eigenes Passwort ändern, JSON `{current_password, new_password}`, beendet alle Sitzungen und setzt ein neues Cookie |
 | GET | `/auth/me` | angemeldet | eigenes Konto und CSRF-Token |
 | GET | `/topics` | angemeldet | alle Topics mit Anzahl der Events |
 | GET | `/topics/{key}` | angemeldet | ein Topic |
@@ -354,10 +363,12 @@ Die Antworten sind JSON. Eine interaktive Beschreibung der API gibt es noch nich
 - Nach 5 Fehlversuchen innerhalb von 15 Minuten sperrt die Anmeldung Konto und IP-Adresse gemeinsam. Nach 20 Fehlversuchen sperrt sie die IP-Adresse für alle Konten. Ein Konto allein wird nie gesperrt. Zähler außerhalb des Fensters werden beim nächsten Schreiben gelöscht, sodass anonymem Datenverkehr kein unbegrenztes Wachstum der Betriebs-Datenbank möglich ist. Hinter einem Reverse Proxy setzt man `CHRONICLE_TRUSTED_PROXIES`, damit die echte Adresse zählt ([Issue #27](https://github.com/JoePhanDro/Chronicle-as-Code/issues/27)).
 - Ändern von Rolle oder Passwort und Deaktivieren beenden die Sitzungen des Kontos.
 - Ein vergebenes Passwort (Bootstrap-Admin, durch einen Admin angelegt oder zurückgesetzt) muss der Nutzer beim nächsten Login ändern. Bis dahin sind nur der Passwortwechsel, `me` und Logout erlaubt.
-- Beim Wechsel bleibt die aktuelle Sitzung bestehen, alle anderen Sitzungen des Kontos enden.
+- Beim Passwortwechsel enden alle Sitzungen des Kontos; der Browser, in dem gewechselt wurde, bekommt eine neue. Ein mitgelesenes Token ist damit ungültig. Das aktuelle Passwort wird dabei wie die Anmeldung gedrosselt (5 Fehlversuche pro Konto und IP in 15 Minuten) und protokolliert.
 - Der letzte aktive Admin lässt sich nicht herabstufen oder deaktivieren.
 - Jeder Login, jeder Fehlversuch und jede Änderung an Konten oder Events landet im Audit-Log, ohne Inhalte. Angreifbar beeinflusste Texte (etwa der Anmeldung) werden gekappt und die Tabelle behält nur die letzten 100.000 Einträge; die Aktion selbst bleibt vollständig sichtbar.
 - Beide SQLite-Dateien (Index und Betriebsdaten) werden mit Eigentümer-Rechten (0600) angelegt. Der Standard-Stack stellt keine API-Dokumentation bereit (kein `/docs`, `/redoc`, `/openapi.json`).
+
+Eine Sicherheitslücke meldet man nicht als öffentliches Issue; Meldeweg und Ablauf stehen in [SECURITY.md](SECURITY.md).
 
 Der Standard-Stack hat kein TLS und bindet nur auf `127.0.0.1`. Für einen Betrieb im Netzwerk gibt es einen Caddy-Proxy mit HTTPS, beschrieben in [docs/betrieb-tls.md](docs/betrieb-tls.md) ([Issue #35](https://github.com/JoePhanDro/Chronicle-as-Code/issues/35)).
 
@@ -432,7 +443,7 @@ Die wichtigsten offenen Punkte:
 
 - Ein Bericht liefert ein Topic ohne Anmeldung, sobald man die Datei hat. Er ist ein Snapshot und kein Live-Stand ([#24](https://github.com/JoePhanDro/Chronicle-as-Code/issues/24)).
 - Mermaid-Diagramme brauchen beim Anzeigen Zugriff auf das CDN. Berichte und statische Seiten sind deshalb nahezu, aber nicht vollständig offline nutzbar.
-- Im Dateimodus bleiben Anhänge beim Löschen eines Events oder Topics im Ordner `evidence/` liegen, und es gibt keine Wiederherstellung in der Oberfläche. Die frühere Fassung der Topic-Datei liefert Git.
+- Im Dateimodus entfernt das Löschen eines Events oder Topics die Anhänge, die danach kein Event mehr nennt; eine Wiederherstellung in der Oberfläche gibt es nicht. Die frühere Fassung der Topic-Datei liefert Git, verwaiste Dateien meldet `chronicle check`.
 
 Vollständige Liste: [Issues](https://github.com/JoePhanDro/Chronicle-as-Code/issues).
 
@@ -465,6 +476,11 @@ Vollständige Liste: [Issues](https://github.com/JoePhanDro/Chronicle-as-Code/is
   - [ADR 0024](docs/adr/0024-verschluesselung-der-eintraege.md): Verschlüsselung der Einträge (Entscheidung: zunächst keine, nicht im Scope, [Architektur](docs/architecture/vault-git.md))
   - [ADR 0025](docs/adr/0025-zeitraeume-und-entdeckungszeit.md): Zeiträume und Entdeckungszeit bei Events (Vorschlag, [Issue #208](https://github.com/JoePhanDro/Chronicle-as-Code/issues/208))
   - [ADR 0026](docs/adr/0026-mitre-attack-zuordnung.md): MITRE-ATT&CK-Zuordnung bei Events (Vorschlag, [Issue #209](https://github.com/JoePhanDro/Chronicle-as-Code/issues/209))
+  - [ADR 0027](docs/adr/0027-event-tags-and-comments.md): Tags und Kommentare in Topic-Dateien (akzeptiert)
+  - [ADR 0028](docs/adr/0028-incident-klassifikation.md): Incident-Klassifikation auf Topic-Ebene (Vorschlag)
+  - [ADR 0029](docs/adr/0029-getypte-entities-an-events.md): Getypte Entities/IOCs an Events (Vorschlag)
+  - [ADR 0030](docs/adr/0030-ioc-export.md): IOC-Export als CSV und STIX 2.1 (Vorschlag)
+  - [ADR 0031](docs/adr/0031-tasks-und-checklisten.md): Aufgaben pro Topic und Vorlagen pro Incident-Typ (Vorschlag)
 - Notation der Topic-Dateien: [`docs/notation.md`](docs/notation.md). Produktkontext und Designsystem: [`PRODUCT.md`](PRODUCT.md) und [`DESIGN.md`](DESIGN.md).
 - Wie man beiträgt, steht in [CONTRIBUTING.md](CONTRIBUTING.md).
 

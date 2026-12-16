@@ -44,3 +44,26 @@ def new_token() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def tokens_equal(submitted, expected) -> bool:
+    """Constant-time comparison of two tokens that never raises, whatever the client sent.
+
+    `secrets.compare_digest` raises TypeError for a str with non-ASCII characters. HTTP headers arrive
+    latin-1 decoded and form fields UTF-8 decoded, so any byte above 0x7F reached the comparison and turned
+    a rejected request into a 500 instead of the intended 403 (issue #308). A file upload in the token field
+    is not a str at all. Both sides are normalised to bytes first, and anything that is neither str nor
+    bytes can never match.
+    """
+    left, right = _token_bytes(submitted), _token_bytes(expected)
+    if left is None or right is None:
+        return False
+    return secrets.compare_digest(left, right)
+
+
+def _token_bytes(value) -> bytes | None:
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, str):
+        return value.encode("utf-8", "surrogateescape")
+    return None

@@ -115,3 +115,114 @@ def test_the_api_uploads_and_deletes_an_attachment_in_file_mode(tmp_path, folder
     deleted = client.delete(f"/api/v1/evidence/{uploaded.json()['id']}")
     assert deleted.status_code == 204, deleted.text
     assert not (folder / "evidence" / "analysis" / "api.png").exists()
+
+
+def test_a_missing_attachment_does_not_block_a_write(folder, conn):
+    """A device without the attachments keeps working; check still reports the file (issue #296).
+
+    ADR 0008 says a device without synced attachments "shows events with missing evidence". The index insisted on
+    the file being there, so one missing file made every write that rebuilds the index fail — creating an event,
+    linking one, a task, a topic change and "Neu laden".
+    """
+    from chronicle.check import check_folder
+
+    missing = folder / "evidence" / "siem-alert.png"
+    assert missing.is_file()
+    missing.unlink()
+
+    # the write path keeps working
+    repository.create_event(conn, Event.model_validate({
+        "key": "nach-fehlen", "t0": "2026-11-08T10:00:00+01:00", "phase": "Activity", "actor": "Analyst",
+        "action": "Trotz fehlendem Anhang", "status": "open"}),
+        ["inc-2026-042"], actor_id=None, ip="test", data_dir=folder)
+    assert repository.get_event(conn, "nach-fehlen") is not None
+
+    # the missing file keeps its row, so the event still names it, and the next index fills it in
+    evidence = [item for item in repository.get_event(conn, "siem-alert")["evidence"] if item["file"] == "evidence/siem-alert.png"]
+    assert len(evidence) == 1 and evidence[0]["sha256"] is None
+
+    # chronicle check stays strict: it reports the file
+    problems = check_folder(folder)
+    assert any("Datei fehlt" in problem for problem in problems), problems
+
+
+def test_a_new_attachment_is_owner_only(folder, conn):
+    """Attachments are the most sensitive content, so they are not world-readable (issue #307)."""
+    import stat
+
+    added = attach(conn, folder, "analysis", "neu.png", PNG)
+
+    path = folder / added["file"]
+    assert path.is_file()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_removing_an_attachment_keeps_a_file_another_event_names(folder, conn):
+    """Two events may name the same path, so the file only goes when nothing else refers to it (issue #307).
+
+    Deleting it anyway made the other event name a missing file: check failed and every write that rebuilds the
+    index was blocked.
+    """
+    # a second event names the file of "siem-alert" as well
+    text = (folder / "timeline.yaml").read_text(encoding="utf-8")
+    marker = "    actor: Threat Intel Feed\n"  # belongs to the event feed-cve
+    assert marker in text
+    entry = "    evidence:\n      - file: evidence/siem-alert.png\n        type: screenshot\n"
+    (folder / "timeline.yaml").write_text(text.replace(marker, marker + entry, 1), encoding="utf-8")
+    from chronicle.importer import import_folder
+
+    import_folder(folder.parent / "chronicle.db", folder)
+
+    shared = folder / "evidence" / "siem-alert.png"
+    assert shared.is_file()
+    evidence_id = conn.execute(
+        "SELECT evidence.pk FROM evidence JOIN events ON events.pk = evidence.event_pk "
+        "WHERE events.key = 'siem-alert' AND evidence.file = 'evidence/siem-alert.png'"
+    ).fetchone()["pk"]
+
+    repository.delete_evidence(conn, evidence_id, actor_id=None, ip="test", data_dir=folder)
+
+    assert shared.is_file()
+    assert repository.get_event(conn, "feed-cve")["evidence"]
+
+
+def test_deleting_an_event_removes_its_unreferenced_attachments(folder, conn):
+    """A deleted event left its attachments with no name at all — the very state ADR 0020 calls an error."""
+    from chronicle.check import check_folder
+
+    assert (folder / "evidence" / "siem-alert.png").is_file()
+
+    repository.delete_event(conn, "siem-alert", actor_id=None, ip="test", data_dir=folder)
+
+    assert not (folder / "evidence" / "siem-alert.png").exists()
+    assert not (folder / "evidence" / "siem-alert").exists()  # the empty folder goes with it
+    assert check_folder(folder) == []
+
+
+def test_deleting_a_topic_removes_the_attachments_of_its_events(folder_with_b):
+    """The attachments of a deleted topic's events go with it; a second topic keeps the folder valid."""
+    from chronicle.check import check_folder
+    from chronicle.db import connect as open_db
+
+    folder = folder_with_b
+    conn = open_db(folder.parent / "chronicle.db")
+    try:
+        repository.delete_topic(conn, "inc-2026-042", actor_id=None, ip="test", data_dir=folder)
+    finally:
+        conn.close()
+
+    assert not (folder / "evidence" / "siem-alert.png").exists()
+    assert not (folder / "evidence" / "waf-block.png").exists()
+    assert check_folder(folder) == []
+
+
+def test_check_reports_an_orphaned_attachment(folder, conn):
+    """Nothing used to look at evidence/ itself, so an orphan was invisible (issue #300)."""
+    from chronicle.check import check_folder
+
+    orphan = folder / "evidence" / "niemand.png"
+    orphan.write_bytes(PNG)
+
+    problems = check_folder(folder)
+    assert any("verwaist" in problem for problem in problems), problems

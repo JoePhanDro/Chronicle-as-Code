@@ -13,3 +13,9 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+  # The vendored browser libraries in chronicle/static/vendor come from these pins. A bump needs
+  # `npm ci` plus the same files copied over, checked by the vendor-provenance job.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly

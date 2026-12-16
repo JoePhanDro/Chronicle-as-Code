@@ -90,7 +90,11 @@ def get_user_by_name(conn: sqlite3.Connection, username: str) -> sqlite3.Row | N
 
 
 def list_users(conn: sqlite3.Connection) -> list[dict]:
-    return [dict(row) for row in conn.execute(f"SELECT {USER_COLUMNS} FROM users ORDER BY id").fetchall()]
+    """All accounts. `reserved` marks the account the reading lock owns, which no admin may change (issue #302)."""
+    users = [dict(row) for row in conn.execute(f"SELECT {USER_COLUMNS} FROM users ORDER BY id").fetchall()]
+    for user in users:
+        user["reserved"] = user["username"].lower() in RESERVED_USERNAMES
+    return users
 
 
 def count_users(conn: sqlite3.Connection) -> int:
@@ -312,6 +316,23 @@ def audit(
             "DELETE FROM audit_log WHERE pk <= (SELECT MAX(pk) FROM audit_log) - ?",
             (AUDIT_RETENTION_ROWS,),
         )
+
+
+def audit_block_once(conn: sqlite3.Connection, action: str, *, target: str | None, ip: str) -> None:
+    """One row per blocked client and failure window, not one per request (issue #301).
+
+    The blocked path of the login and of the reading lock is reachable without an account and increments no
+    counter, so an anonymous client could write a row per request and push everything else out of the retention
+    window. The first blocked attempt of a window is documented; the rest is the same statement again.
+    """
+    since = now() - FAILURE_WINDOW_SECONDS
+    capped = target[:MAX_AUDIT_TEXT] if target is not None else None
+    existing = conn.execute(
+        "SELECT 1 FROM audit_log WHERE action = ? AND ip IS ? AND target IS ? AND ts > ? LIMIT 1",
+        (action, ip, capped, since),
+    ).fetchone()
+    if existing is None:
+        audit(conn, action, target=target, ip=ip)
 
 
 def list_audit(

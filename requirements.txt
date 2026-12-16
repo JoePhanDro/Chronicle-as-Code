@@ -3,6 +3,10 @@ jinja2==3.1.6
 PyYAML==6.0.3
 ruamel.yaml==0.19.1
 fastapi==0.163.1
+# Imported directly by chronicle/ (api.py, body_limit.py, page_routes/), so they are pinned here and not
+# left to whatever fastapi and jinja2 happen to resolve.
+starlette==1.10.0
+markupsafe==3.0.4
 uvicorn==0.54.0
 argon2-cffi==25.1.0
 python-multipart==0.0.33

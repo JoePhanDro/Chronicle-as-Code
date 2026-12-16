@@ -85,6 +85,11 @@ jobs:
       - name: Render dashboard and check its JavaScript
         run: python scripts/check_dashboard.py "$RUNNER_TEMP/dashboard"
 
+      # The PNG icons are generated from logo.svg. Without this step a logo change could be merged
+      # with the old raster files (issue #312).
+      - name: Generated icons are current
+        run: python scripts/build_icons.py --check
+
   # The vendored files in chronicle/static/vendor are byte-compared against the registry tarballs
   # pinned in package-lock.json. The npm registry is the integrity root outside a pull request:
   # substituted bytes with a self-updated README hash row (as the former self-referential gate
@@ -109,6 +114,33 @@ jobs:
           cmp node_modules/vis-timeline/standalone/umd/vis-timeline-graph2d.min.js chronicle/static/vendor/vis-timeline-graph2d.min.js
           cmp node_modules/vis-timeline/styles/vis-timeline-graph2d.min.css chronicle/static/vendor/vis-timeline-graph2d.min.css
           cmp node_modules/vis-network/standalone/umd/vis-network.min.js chronicle/static/vendor/vis-network.min.js
+
+  # Known advisories in the pinned dependencies (issue #312). The version pins are deliberate; this job
+  # only reports that one of them has become vulnerable, it does not bump anything.
+  dependencies:
+    name: Dependency scan
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: pip-audit
+        run: pip install --quiet pip-audit && pip-audit --requirement requirements.txt --requirement requirements-dev.txt
+
+      # The npm pins are the source of the vendored browser libraries, so they are part of the runtime.
+      - name: npm audit
+        run: npm audit --audit-level=high
 
   docker:
     name: Docker build

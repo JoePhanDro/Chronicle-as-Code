@@ -50,7 +50,7 @@ def unlock(conn: sqlite3.Connection, password: str, ip: str) -> str:
     if stored is None:
         raise Refused(404, "Die Ansicht ist nicht gesperrt")
     if accounts.login_blocked(conn, accounts.LOCK_FAILURE_KEY, ip):
-        accounts.audit(conn, "unlock_blocked", ip=ip)
+        accounts.audit_block_once(conn, "unlock_blocked", target=None, ip=ip)
         raise Refused(429, "Zu viele Fehlversuche. Bitte später erneut versuchen.")
 
     if not security.verify_password(stored, password):

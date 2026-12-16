@@ -133,7 +133,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
             raise HTTPException(status_code=403, detail="Passwortwechsel erforderlich")
         if request.method not in SAFE_METHODS:
             sent = request.headers.get("X-CSRF-Token", "")
-            if not secrets.compare_digest(sent, session["csrf_token"]):
+            if not security.tokens_equal(sent, session["csrf_token"]):
                 raise HTTPException(status_code=403, detail="CSRF-Token fehlt oder ist ungültig")
         return session
 
@@ -147,7 +147,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
 
     def authenticate(conn: sqlite3.Connection, username: str, password: str, ip: str) -> tuple[dict, str]:
         if accounts.login_blocked(conn, username, ip):
-            accounts.audit(conn, "login_blocked", target=username, ip=ip)
+            accounts.audit_block_once(conn, "login_blocked", target=username, ip=ip)
             raise HTTPException(status_code=429, detail="Zu viele Fehlversuche. Bitte später erneut versuchen.")
 
         row = accounts.get_user_by_name(conn, username)
@@ -170,9 +170,23 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
             "must_change_password": bool(row["must_change_password"]),
         }, token
 
-    def change_password(conn: sqlite3.Connection, user: dict, token: str, current: str, new: str, ip: str) -> None:
+    def change_password(conn: sqlite3.Connection, user: dict, token: str, current: str, new: str, ip: str) -> str:
+        """Set a new password and return the token of the fresh session the caller has to hand out.
+
+        Checking the current password is throttled and audited like the login itself: this path was an unlimited,
+        unrecorded way to guess a password for anyone holding a session (issue #309). The session token is replaced
+        rather than kept, so a token that was read along does not survive the change — which is usually the reason
+        to change the password at all.
+        """
+        throttle_key = f"konto:{user['id']}"
+        if accounts.login_blocked(conn, throttle_key, ip):
+            accounts.audit_block_once(conn, "password_change_blocked", target=user["username"], ip=ip)
+            raise HTTPException(status_code=429, detail="Zu viele Fehlversuche. Bitte später erneut versuchen.")
+
         stored = accounts.password_hash_of(conn, user["id"])
         if stored is None or not security.verify_password(stored, current):
+            accounts.record_login_failure(conn, throttle_key, ip)
+            accounts.audit(conn, "password_change_failed", user_id=user["id"], ip=ip)
             raise HTTPException(status_code=403, detail="Das aktuelle Passwort ist falsch")
         if current == new:
             raise HTTPException(status_code=422, detail="Das neue Passwort muss sich vom alten unterscheiden")
@@ -182,9 +196,13 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         accounts.set_password(conn, user["id"], new_hash, must_change=False)
-        # Other devices lose their sessions; this one stays signed in.
-        accounts.delete_other_sessions(conn, user["id"], token)
+        accounts.clear_login_failures(conn, throttle_key, ip)
+        # Every session of this account ends, including the one that changes the password: the caller sets a new
+        # token, so a token read along on another device stops working here (issue #309).
+        accounts.delete_sessions_of_user(conn, user["id"])
+        fresh, _ = accounts.create_session(conn, user["id"])
         accounts.audit(conn, "password_changed", user_id=user["id"], ip=ip)
+        return fresh
 
     def set_session_cookie(response: Response, token: str) -> None:
         response.set_cookie(
@@ -258,11 +276,11 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         if accounts.count_users(conn) > 0 or setup.token is None:
             return RedirectResponse("/login", status_code=303)
         expected = request.cookies.get(SETUP_CSRF_COOKIE, "")
-        if not expected or not secrets.compare_digest(csrf_token, expected):
+        if not security.tokens_equal(csrf_token, expected):
             raise HTTPException(status_code=403, detail="Ungültiges Formular. Bitte Seite neu laden.")
         if accounts.setup_blocked(conn):
             return render_setup(request, error="Zu viele Fehlversuche. Bitte später erneut versuchen.", status_code=429)
-        if not secrets.compare_digest(setup_code.strip().encode(), setup.token.encode()):
+        if not security.tokens_equal(setup_code.strip(), setup.token):
             accounts.record_setup_failure(conn, client_ip(request))
             return render_setup(request, error="Der Einmal-Code stimmt nicht. Er steht im Log des Servers.", status_code=403)
 
@@ -297,7 +315,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         expected = request.cookies.get(LOGIN_CSRF_COOKIE, "")
-        if not expected or not secrets.compare_digest(csrf_token, expected):
+        if not security.tokens_equal(csrf_token, expected):
             raise HTTPException(status_code=403, detail="Ungültiges Formular. Bitte Seite neu laden.")
         try:
             _, token = authenticate(conn, username, password, client_ip(request))
@@ -319,7 +337,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         expected = request.cookies.get(LOGIN_CSRF_COOKIE, "")
-        if not expected or not secrets.compare_digest(csrf_token, expected):
+        if not security.tokens_equal(csrf_token, expected):
             raise HTTPException(status_code=403, detail="Ungültiges Formular. Bitte Seite neu laden.")
         try:
             token = reading_lock.unlock(conn, password, client_ip(request))
@@ -349,15 +367,18 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         session = session_user(request, conn)
         if session is None:
             return RedirectResponse("/login", status_code=303)
-        if not secrets.compare_digest(csrf_token, session["csrf_token"]):
+        if not security.tokens_equal(csrf_token, session["csrf_token"]):
             raise HTTPException(status_code=403, detail="Ungültiges Formular")
         try:
-            change_password(conn, session, request.cookies[SESSION_COOKIE], current_password, new_password, client_ip(request))
+            fresh = change_password(conn, session, request.cookies[SESSION_COOKIE], current_password, new_password,
+                                    client_ip(request))
         except HTTPException as exc:
             return render_with_language(
                 request, "password.html", {"user": session, "error": exc.detail}, status_code=exc.status_code
             )
-        return RedirectResponse("/", status_code=303)
+        response = RedirectResponse("/", status_code=303)
+        set_session_cookie(response, fresh)
+        return response
 
     @router.get("/", response_class=HTMLResponse)
     def home(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
@@ -373,7 +394,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         session = session_user(request, conn)
-        if session is None or not secrets.compare_digest(csrf_token, session["csrf_token"]):
+        if session is None or not security.tokens_equal(csrf_token, session["csrf_token"]):
             raise HTTPException(status_code=403, detail="Ungültiges Formular")
         accounts.delete_session(conn, request.cookies[SESSION_COOKIE])
         accounts.audit(conn, "logout", user_id=session["id"], ip=client_ip(request))
@@ -414,8 +435,11 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
         user: dict = Depends(current_user),
     ) -> Response:
-        change_password(conn, user, request.cookies[SESSION_COOKIE], body.current_password, body.new_password, client_ip(request))
-        return Response(status_code=204)
+        fresh = change_password(conn, user, request.cookies[SESSION_COOKIE], body.current_password,
+                                body.new_password, client_ip(request))
+        response = Response(status_code=204)
+        set_session_cookie(response, fresh)
+        return response
 
     @router.get("/api/v1/auth/me")
     def me(user: dict = Depends(current_user)) -> dict:

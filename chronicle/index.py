@@ -58,7 +58,8 @@ def event_pk_of(conn: sqlite3.Connection, key: str) -> int | None:
 
 
 def _replace_import_evidence(
-    conn: sqlite3.Connection, event_pk: int, event: Event, blobs: Mapping[str, Blob]
+    conn: sqlite3.Connection, event_pk: int, event: Event, blobs: Mapping[str, Blob],
+    *, allow_missing: bool = False,
 ) -> bool:
     """Replace the evidence of an event with what its file names. Each file must have been read and checked by the
     caller. The index keeps path, type, size and checksum, never the bytes: the file in the data folder is the only
@@ -72,17 +73,23 @@ def _replace_import_evidence(
     )
     conn.execute("DELETE FROM evidence WHERE event_pk = ?", (event_pk,))
     for item in event.evidence:
+        # A file that is not on this device keeps its row with no size, type and checksum: the event still names
+        # it, and the next full index fills the row in as soon as the file is there (issue #296). Only a caller
+        # that read the folder leniently may do that; the importer always has a checked blob for every entry, so a
+        # gap there is a bug and not a missing sync.
         blob = blobs.get(item.file)
-        if blob is None:
+        if blob is None and not allow_missing:
             raise ValueError(f"Evidence-Datei fehlt für Event {event.key!r}: {item.file!r}")
         conn.execute(
             """
             INSERT INTO evidence (event_pk, file, type, description, mime, size, sha256)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (event_pk, item.file, item.type, item.description, blob.mime, blob.size, blob.sha256),
+            (event_pk, item.file, item.type, item.description,
+             blob.mime if blob else None, blob.size if blob else None, blob.sha256 if blob else None),
         )
-    after = sorted((item.file, item.type, item.description, blobs[item.file].sha256) for item in event.evidence)
+    after = sorted((item.file, item.type, item.description, blobs[item.file].sha256 if item.file in blobs else None)
+                   for item in event.evidence)
     return before != after
 
 
@@ -136,6 +143,15 @@ def import_timelines(
     Idempotent: the same files again change nothing. Links are only added, never removed (reindex removes them).
     Any failed check rolls back everything.
     """
+    with conn:
+        return _import_timelines(conn, items)
+
+
+def _import_timelines(
+    conn: sqlite3.Connection, items: Sequence[tuple[Timeline, Mapping[str, Blob]]],
+    *, allow_missing_evidence: bool = False,
+) -> list[ImportReport]:
+    """import_timelines without the transaction, so build_index can span the whole run (issue #297)."""
     owners: dict[str, str] = {}
     for timeline, _ in items:
         for event in timeline.events:
@@ -145,18 +161,18 @@ def import_timelines(
                 )
             owners[event.key] = timeline.topic.key
 
-    with conn:
-        reports = [_write_topic(conn, timeline, blobs) for timeline, blobs in items]
+    reports = [_write_topic(conn, timeline, blobs, allow_missing_evidence=allow_missing_evidence)
+               for timeline, blobs in items]
 
-        for timeline, _ in items:
-            for event in timeline.events:
-                check_triggers(conn, event.triggered_by, own_key=event.key)
-            for key in timeline.refs:
-                if event_pk_of(conn, key) is None:
-                    raise ValueError(f"refs: Event {key!r} existiert nicht (in keiner Datei definiert)")
+    for timeline, _ in items:
+        for event in timeline.events:
+            check_triggers(conn, event.triggered_by, own_key=event.key)
+        for key in timeline.refs:
+            if event_pk_of(conn, key) is None:
+                raise ValueError(f"refs: Event {key!r} existiert nicht (in keiner Datei definiert)")
 
-        for timeline, _ in items:
-            _link_topic(conn, timeline)
+    for timeline, _ in items:
+        _link_topic(conn, timeline)
     return reports
 
 
@@ -170,7 +186,12 @@ def reindex(conn: sqlite3.Connection, data_dir: Path, known_keys: Collection[str
         return _unchanged_reports(conn)
     if known_keys is None:
         known_keys = {row["key"] for row in conn.execute("SELECT key FROM events")}
-    return build_index(conn, data_dir, load_named_folder(data_dir, known_keys=known_keys))
+    # A missing attachment is not fatal here: it would block every write that rebuilds the index, while
+    # ADR 0008 expects a device without the attachments to keep working (issue #296). `chronicle check`
+    # still reports it.
+    return build_index(conn, data_dir,
+                       load_named_folder(data_dir, known_keys=known_keys, skip_missing_evidence=True),
+                       allow_missing_evidence=True)
 
 
 def _folder_is_unchanged(conn: sqlite3.Connection, data_dir: Path) -> bool:
@@ -218,20 +239,28 @@ def _unchanged_reports(conn: sqlite3.Connection) -> list[ImportReport]:
     return [ImportReport(topic=key) for key in topics]
 
 
-def build_index(conn: sqlite3.Connection, data_dir: Path, named: list) -> list[ImportReport]:
-    """Make the index match checked folder contents (from load_named_folder). `reindex` and the importer both end here."""
+def build_index(conn: sqlite3.Connection, data_dir: Path, named: list, *,
+                allow_missing_evidence: bool = False) -> list[ImportReport]:
+    """Make the index match checked folder contents (from load_named_folder). `reindex` and the importer both end here.
+
+    All of it runs in one transaction and `_record_files` is the last step (issue #297): the recorded checksums are
+    the marker that says "this folder is indexed". Writing them before the clean-up meant that a run interrupted in
+    between left the deleted events in the index while `reindex` already considered the folder unchanged, so a
+    deleted event stayed visible in the list, the search and the reports until some file changed again.
+    """
     indexed = {row["event_key"] for row in conn.execute("SELECT event_key FROM event_files")}
-    reports = import_timelines(conn, [(timeline, blobs) for _, timeline, blobs in named])
-    _record_files(conn, data_dir, named)
     defined = {event.key for _, timeline, _ in named for event in timeline.events}
     wanted = {(timeline.topic.key, key) for _, timeline, _ in named
               for key in [*(event.key for event in timeline.events), *timeline.refs]}
     with conn:
+        reports = _import_timelines(conn, [(timeline, blobs) for _, timeline, blobs in named],
+                                    allow_missing_evidence=allow_missing_evidence)
         # An event that was in a file at the last index and is in none now was removed from its file. The index
         # follows.
         for key in indexed - defined:
             conn.execute("DELETE FROM events WHERE key = ?", (key,))
         _remove_stale_links(conn, defined, wanted)
+        _record_files(conn, data_dir, named)  # the commit marker, so it has to be the last write
     return reports
 
 
@@ -252,18 +281,20 @@ def _remove_stale_links(conn: sqlite3.Connection, defined: set[str], wanted: set
 
 
 def _record_files(conn: sqlite3.Connection, data_dir: Path, named: list) -> None:
-    """Which file defines which topic and event, and the version of each file. The next edit checks against it."""
-    with conn:
-        conn.execute("DELETE FROM source_files")
-        conn.execute("DELETE FROM event_files")
-        conn.execute("DELETE FROM topic_files")
-        for name, timeline, _ in named:
-            conn.execute("INSERT INTO source_files (path, sha256) VALUES (?, ?)", (name, file_version(data_dir / name)))
-            conn.execute("INSERT INTO topic_files (topic_key, path) VALUES (?, ?)", (timeline.topic.key, name))
-            conn.executemany(
-                "INSERT INTO event_files (event_key, path) VALUES (?, ?)",
-                [(event.key, name) for event in timeline.events],
-            )
+    """Which file defines which topic and event, and the version of each file. The next edit checks against it.
+
+    Caller owns the transaction: build_index runs this as the last step of its own (issue #297).
+    """
+    conn.execute("DELETE FROM source_files")
+    conn.execute("DELETE FROM event_files")
+    conn.execute("DELETE FROM topic_files")
+    for name, timeline, _ in named:
+        conn.execute("INSERT INTO source_files (path, sha256) VALUES (?, ?)", (name, file_version(data_dir / name)))
+        conn.execute("INSERT INTO topic_files (topic_key, path) VALUES (?, ?)", (timeline.topic.key, name))
+        conn.executemany(
+            "INSERT INTO event_files (event_key, path) VALUES (?, ?)",
+            [(event.key, name) for event in timeline.events],
+        )
 
 
 def _refuse_foreign_events(conn: sqlite3.Connection, timeline: Timeline) -> None:
@@ -299,7 +330,8 @@ def _upsert_topic(conn: sqlite3.Connection, topic) -> None:
 
 
 def _write_event(
-    conn: sqlite3.Connection, topic_key: str, event, blobs: Mapping[str, Blob], report: ImportReport
+    conn: sqlite3.Connection, topic_key: str, event, blobs: Mapping[str, Blob], report: ImportReport,
+    *, allow_missing_evidence: bool = False,
 ) -> None:
     existed = event_pk_of(conn, event.key) is not None
     # An existing event is only touched when a field differs, so an unchanged re-import keeps the version
@@ -347,7 +379,8 @@ def _write_event(
         (event.key, *event_values(event), topic_key),
     )
     event_pk = event_pk_of(conn, event.key)
-    evidence_changed = _replace_import_evidence(conn, event_pk, event, blobs)
+    evidence_changed = _replace_import_evidence(conn, event_pk, event, blobs,
+                                                allow_missing=allow_missing_evidence)
     if existed and evidence_changed and cursor.rowcount == 0:
         # Evidence counts as an edit of the event, so it bumps the version too.
         conn.execute(
@@ -361,14 +394,15 @@ def _write_event(
 
 
 def _write_topic(
-    conn: sqlite3.Connection, timeline: Timeline, blobs: Mapping[str, Blob]
+    conn: sqlite3.Connection, timeline: Timeline, blobs: Mapping[str, Blob],
+    *, allow_missing_evidence: bool = False,
 ) -> ImportReport:
     topic = timeline.topic
     report = ImportReport(topic=topic.key)
     _refuse_foreign_events(conn, timeline)
     _upsert_topic(conn, topic)
     for event in timeline.events:
-        _write_event(conn, topic.key, event, blobs, report)
+        _write_event(conn, topic.key, event, blobs, report, allow_missing_evidence=allow_missing_evidence)
     _write_tasks(conn, topic.key, timeline.tasks)
     return report
 

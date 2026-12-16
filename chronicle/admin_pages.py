@@ -5,7 +5,6 @@ Every change calls the same functions as the API (chronicle.administration), so 
 
 from __future__ import annotations
 
-import secrets
 import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -13,29 +12,52 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from . import accounts, administration, reading_lock, repository
+from . import accounts, administration, i18n, reading_lock, repository, security
 from .auth import Auth, client_ip
 from .pages import TEMPLATES
+from .page_routes.common import WRITER_ROLES
 
 ROLES = list(accounts.ROLES)
 AUDIT_LIMIT = 200
 
 
+def _render(request: Request, template: str, user: dict, status_code: int = 200, **context) -> HTMLResponse:
+    """Render an admin page in the language of the browser and with the flags every page gets.
+
+    Without the language switch the whole admin area stayed German even with `chronicle.lang=en`
+    (issue #310). `page_routes.common.render` does the same for the rest of the interface.
+    """
+    lang = i18n.language_of(request)
+    token = i18n.current_lang.set(lang)
+    try:
+        return TEMPLATES.TemplateResponse(
+            request,
+            template,
+            {"user": user, "can_write": user["role"] in WRITER_ROLES, "lang": lang, **context},
+            status_code=status_code,
+        )
+    finally:
+        i18n.current_lang.reset(token)
+
+
 def _forbidden(request: Request, user: dict) -> Response:
-    return TEMPLATES.TemplateResponse(request, "forbidden.html", {"user": user}, status_code=403)
+    return _render(request, "forbidden.html", user, status_code=403)
 
 
 def _render_home(request: Request, user: dict, status_code: int = 200, errors: str | None = None) -> Response:
-    return TEMPLATES.TemplateResponse(request, "home.html", {"user": user, "errors": errors}, status_code=status_code)
+    return _render(request, "home.html", user, status_code=status_code, errors=errors)
 
 
 def _render_users(request: Request, conn: sqlite3.Connection, user: dict, status_code: int = 200,
                   errors: str | None = None) -> Response:
-    return TEMPLATES.TemplateResponse(
+    return _render(
         request,
         "admin_users.html",
-        {"user": user, "users": accounts.list_users(conn), "roles": ROLES, "errors": errors},
+        user,
         status_code=status_code,
+        users=accounts.list_users(conn),
+        roles=ROLES,
+        errors=errors,
     )
 
 
@@ -51,7 +73,7 @@ def make_admin_pages(get_conn: Callable[..., Iterator[sqlite3.Connection]], auth
     router = APIRouter()
 
     def ok_csrf(user: dict, token: str | None) -> bool:
-        return bool(token) and secrets.compare_digest(token, user["csrf_token"])
+        return security.tokens_equal(token, user["csrf_token"])
 
     @router.get("/admin/users", response_class=HTMLResponse)
     def users_page(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:
@@ -182,11 +204,16 @@ def make_admin_pages(get_conn: Callable[..., Iterator[sqlite3.Connection]], auth
         entries = accounts.list_audit(conn, limit=AUDIT_LIMIT, action=action or None, actor=actor or None, since=since)
         for entry in entries:
             entry["when"] = datetime.fromtimestamp(entry["ts"], UTC).strftime("%Y-%m-%d %H:%M:%S")
-        return TEMPLATES.TemplateResponse(
+        return _render(
             request,
             "admin_audit.html",
-            {"user": user, "entries": entries, "action": action, "actor": actor, "day": day,
-             "errors": error, "limit": AUDIT_LIMIT},
+            user,
+            entries=entries,
+            action=action,
+            actor=actor,
+            day=day,
+            errors=error,
+            limit=AUDIT_LIMIT,
         )
 
     return router

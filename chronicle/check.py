@@ -23,12 +23,15 @@ def load_folder(
 
 
 def load_named_folder(
-    data_dir: Path, *, evidence: bool = True, known_keys: Collection[str] = ()
+    data_dir: Path, *, evidence: bool = True, known_keys: Collection[str] = (),
+    skip_missing_evidence: bool = False,
 ) -> list[tuple[str, Timeline, dict[str, Blob]]]:
     """Read and check every topic file below data_dir. Each item carries the file name relative to data_dir.
 
     `known_keys` are event keys that exist outside the folder (the importer passes the keys already in the
     database). With `evidence=False` the attachments are not required, which the CI needs because they are not in git.
+    With `skip_missing_evidence` a named attachment that is not there is skipped instead of reported; the index
+    uses that so one missing file cannot block every write (issue #296). `chronicle check` stays strict.
     Raises CheckFailed with all problems found.
     """
     problems = root_problems(data_dir)
@@ -53,7 +56,7 @@ def load_named_folder(
         blobs: dict[str, Blob] = {}
         if evidence:
             try:
-                blobs = load_evidence(timeline, data_dir)
+                blobs = load_evidence(timeline, data_dir, skip_missing=skip_missing_evidence)
             except TimelineError as exc:
                 problems.append(str(exc))
         items.append((name, timeline, blobs))
@@ -101,12 +104,35 @@ def _is_package(entry: Path) -> bool:
 def check_folder(data_dir: Path, *, evidence: bool = True) -> list[str]:
     """The problems in the folder, empty if it is valid. Writes nothing."""
     try:
-        load_folder(data_dir, evidence=evidence)
+        items = load_folder(data_dir, evidence=evidence)
     except CheckFailed as exc:
         return exc.problems
     except TimelineError as exc:
         return [str(exc)]
-    return []
+    return orphan_problems(items, data_dir)
+
+
+def orphan_problems(items: Sequence[tuple[Timeline, dict]], data_dir: Path) -> list[str]:
+    """Files under evidence/ that no event names (ADR 0020 point 3; issue #300).
+
+    A deleted event or topic used to leave them behind, and nothing ever reported them: the check only looked at
+    the paths the events name.
+    """
+    referenced = {item.file for timeline, _ in items or [] for event in timeline.events for item in event.evidence}
+    root = data_dir / "evidence"
+    if not root.is_dir():
+        return []
+    problems = []
+    for path in sorted(root.rglob("*")):
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
+            continue
+        relative = path.relative_to(data_dir).as_posix()
+        if relative not in referenced:
+            problems.append(f"{relative}: verwaist, kein Event nennt die Datei mehr (entfernen oder wieder anhängen)")
+    return problems
 
 
 def _duplicate_problems(items: Sequence[tuple[str, Timeline]]) -> tuple[list[str], dict[str, str]]:

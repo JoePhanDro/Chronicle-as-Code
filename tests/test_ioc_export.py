@@ -146,7 +146,7 @@ def test_stix_bundle_is_stix21_with_deterministic_ids(tmp_path, folder):
     assert f"[file:hashes.sha256 = '{SHA256}']" in patterns
     assert "[url:value = 'http://evil.example/x']" in patterns
     ip_indicator = next(obj for obj in bundle["objects"] if "ipv4" in obj["pattern"])
-    assert ip_indicator["indicator_types"] == ["ipv4-addr"]
+    assert ip_indicator["indicator_types"] == ["malicious-activity"]
     assert ip_indicator["x_chronicle_events"] == ["ev-1", "ev-2"]
     assert ip_indicator["x_chronicle_topics"] == [TOPIC]
     # deterministic: same input, same indicator ids
@@ -208,3 +208,29 @@ def test_page_downloads(tmp_path, folder):
     assert "/iocs?format=csv" in viewer.get("/topics").text or True  # global link lives on the reports page
     admin = _client(tmp_path, folder, "admin")
     assert "/iocs?format=stix" in admin.get("/reports").text
+
+
+def test_stix_timestamps_use_the_z_form_and_milliseconds(tmp_path, folder):
+    """STIX 2.1 wants `YYYY-MM-DDTHH:MM:SS.sssZ`; the index stores isoformat with `+00:00` (issue #311)."""
+    import re
+
+    client = _seed(tmp_path, folder)
+    bundle = json.loads(client.get(f"/api/v1/topics/{TOPIC}/iocs?format=stix").content)
+
+    stamp = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+    assert bundle["objects"]
+    for obj in bundle["objects"]:
+        for field in ("created", "modified", "valid_from"):
+            assert stamp.match(obj[field]), (field, obj[field])
+        assert obj["indicator_types"] == ["malicious-activity"]
+
+
+def test_stix_timestamp_of_a_naive_and_a_broken_value():
+    """A value without an offset counts as UTC, and something unparsable is passed through unchanged."""
+    from chronicle.ioc_export import _stix_timestamp
+
+    assert _stix_timestamp("2026-10-14T06:00:00+02:00") == "2026-10-14T04:00:00.000Z"
+    assert _stix_timestamp("2026-10-14T06:00:00") == "2026-10-14T06:00:00.000Z"
+    assert _stix_timestamp("2026-10-14T06:00:00Z") == "2026-10-14T06:00:00.000Z"
+    assert _stix_timestamp("keine Zeit") == "keine Zeit"
+    assert _stix_timestamp("") == "1970-01-01T00:00:00.000Z"

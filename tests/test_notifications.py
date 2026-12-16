@@ -478,3 +478,44 @@ def test_invalid_webhook_url_is_rejected_in_the_form(make_client, folder):
     )
     assert response.status_code == 422
     assert "https" in response.text
+
+
+def test_implicit_tls_uses_smtp_ssl_without_starttls(make_client, folder, monkeypatch):
+    """CHRONICLE_SMTP_SSL=1 (port 465) is the documented way to implicit TLS (issue #312)."""
+    FakeSMTP.instances.clear()
+    monkeypatch.setattr(notifications.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(notifications.smtplib, "SMTP_SSL", FakeSMTP)
+    monkeypatch.setenv("CHRONICLE_SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("CHRONICLE_SMTP_PORT", "465")
+    monkeypatch.setenv("CHRONICLE_SMTP_SSL", "1")
+    admin = make_client("admin")
+    set_notifications(admin, TOPIC, {"email": {"to": ["soc@example.com"], "triggers": ["new_event"]}})
+    create_event(admin, "ev-ssl")
+    notifications.flush()
+
+    assert len(FakeSMTP.instances) == 1
+    server = FakeSMTP.instances[0]
+    assert server.port == 465
+    # The connection is already encrypted, so STARTTLS must not run on top of it.
+    assert server.tls is False
+    assert len(server.sent) == 1
+
+
+def test_starttls_can_be_switched_off(make_client, folder, monkeypatch):
+    FakeSMTP.instances.clear()
+    monkeypatch.setattr(notifications.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setenv("CHRONICLE_SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("CHRONICLE_SMTP_STARTTLS", "0")
+    admin = make_client("admin")
+    set_notifications(admin, TOPIC, {"email": {"to": ["soc@example.com"], "triggers": ["new_event"]}})
+    create_event(admin, "ev-plain")
+    notifications.flush()
+
+    assert len(FakeSMTP.instances) == 1
+    assert FakeSMTP.instances[0].tls is False
+
+
+def test_invalid_smtp_port_falls_back_to_587(monkeypatch):
+    monkeypatch.setenv("CHRONICLE_SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("CHRONICLE_SMTP_PORT", "nicht-numerisch")
+    assert notifications.smtp_settings()["port"] == 587

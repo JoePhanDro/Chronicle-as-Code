@@ -106,3 +106,55 @@ def test_dashboard_view_switches_but_reports_stay_german(db_path):
     report = admin.get("/reports/inc-2026-042")
     assert report.status_code == 200
     assert "Erkannt durch:" in report.text
+
+
+def test_every_template_text_has_an_english_entry():
+    """The catalog falls back to German silently, so a missing entry is invisible in the English UI.
+
+    Without this test a new template lost its translation and nobody noticed (issue #310). The keys are
+    read from the template AST, so only real `t(...)` calls count — not CSS selectors or JavaScript.
+    """
+    import pathlib
+
+    from jinja2 import Environment, nodes
+
+    from chronicle import i18n
+
+    env = Environment()
+    templates = pathlib.Path(i18n.__file__).parent / "templates"
+    keys = set()
+    for path in sorted(templates.glob("*.html")):
+        ast = env.parse(path.read_text(encoding="utf-8"))
+        for call in ast.find_all(nodes.Call):
+            function = call.node
+            if (isinstance(function, nodes.Name) and function.name == "t"
+                    and len(call.args) == 1 and isinstance(call.args[0], nodes.Const)):
+                keys.add(call.args[0].value)
+
+    assert keys, "no t() calls found — the extraction broke, not the translations"
+    missing = sorted(key for key in keys if key not in i18n.EN)
+    assert not missing, "no English entry for: " + ", ".join(repr(key) for key in missing)
+
+
+def test_admin_pages_switch_to_english(tmp_path):
+    """The admin area set no language, so it stayed German with chronicle.lang=en (issue #310)."""
+    from chronicle.db import connect as open_db
+
+    path = tmp_path / "i18n-admin.db"
+    conn = open_db(path)
+    accounts.create_user(conn, "root", security.hash_password(PASSWORD), "admin")
+    conn.close()
+    import_example(path)
+
+    client = TestClient(app_for(path))
+    response = client.post("/api/v1/auth/login", json={"username": "root", "password": PASSWORD})
+    assert response.status_code == 200, response.text
+    client.headers["X-CSRF-Token"] = response.json()["csrf_token"]
+    client.cookies.set(i18n.LANG_COOKIE, "en")
+
+    for page, heading in (("/admin/users", ">Users</h1>"), ("/admin/audit", ">Audit log</h1>")):
+        response = client.get(page)
+        assert response.status_code == 200, page
+        assert '<html lang="en">' in response.text, page
+        assert heading in response.text, page
+        assert ">Benutzer</h1>" not in response.text, page

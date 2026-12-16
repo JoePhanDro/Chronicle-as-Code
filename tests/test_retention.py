@@ -110,3 +110,31 @@ class TestAuditRetention:
         for _ in range(1000):
             accounts.audit(conn, "login_blocked", target="anna", ip="203.0.113.9")
         assert count(conn, "audit_log") <= accounts.AUDIT_RETENTION_ROWS
+
+
+def test_blocked_login_attempts_do_not_flood_the_audit_log(conn):
+    """A blocked login writes one row per window, not one per request (issue #301).
+
+    The blocked path needs no account and increments no counter, so before this an anonymous client could write a
+    row per request and push every real entry out of the retention window.
+    """
+    accounts.audit(conn, "user_created", target="anna")
+
+    for _ in range(10_000):
+        accounts.audit_block_once(conn, "login_blocked", target="anna", ip="203.0.113.9")
+
+    actions = [row["action"] for row in conn.execute("SELECT action FROM ops.audit_log ORDER BY pk")]
+    assert actions.count("login_blocked") == 1
+    assert "user_created" in actions
+
+
+def test_blocked_attempts_are_reported_again_in_the_next_window(conn):
+    """Aggregating must not hide a later attack: a new window documents the block again."""
+    accounts.audit_block_once(conn, "login_blocked", target="anna", ip="203.0.113.9")
+    conn.execute("UPDATE ops.audit_log SET ts = ts - ?", (accounts.FAILURE_WINDOW_SECONDS + 60,))
+    conn.commit()
+
+    accounts.audit_block_once(conn, "login_blocked", target="anna", ip="203.0.113.9")
+
+    rows = conn.execute("SELECT COUNT(*) FROM ops.audit_log WHERE action = 'login_blocked'").fetchone()[0]
+    assert rows == 2

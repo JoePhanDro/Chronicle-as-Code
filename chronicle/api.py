@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from . import body_limit
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, accounts, security
+from . import __version__, accounts, security, store
 from .admin_pages import make_admin_pages
 from .api_routes.admin import make_admin_routes
 from .api_routes.events import make_event_routes
@@ -43,6 +43,7 @@ def create_app(db_path: str | Path, trusted_proxies: str | None = None, *, data_
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         _announce_setup(path, setup_state)  # at server start, not at import
+        _remove_stale_temporaries(Path(data_dir))
         yield
 
     # No default documentation routes: the app is confidential by default, and /openapi.json would otherwise
@@ -135,6 +136,17 @@ def _announce_setup(path: Path, setup: SetupState) -> None:
         file=sys.stderr,
         flush=True,
     )
+
+
+def _remove_stale_temporaries(data_dir: Path) -> None:
+    """Report and remove the `.name.<hex>.tmp` files a killed write left behind (issue #305)."""
+    for leftover in store.stale_temporary_files(data_dir):
+        try:
+            leftover.unlink()
+        except OSError as exc:
+            print(f"Chronicle: temporäre Datei {leftover.name} lässt sich nicht entfernen: {exc}", file=sys.stderr)
+        else:
+            print(f"Chronicle: Rest einer abgebrochenen Schreiboperation entfernt: {leftover}", file=sys.stderr)
 
 
 def create_app_from_environment() -> FastAPI:
