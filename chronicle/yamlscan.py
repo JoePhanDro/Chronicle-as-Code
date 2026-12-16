@@ -34,6 +34,9 @@ MAX_MESSAGE_CHARS = 200
 MAX_LISTED_ERRORS = 3
 TOO_LARGE = f"Datei größer als {MAX_YAML_BYTES // 2**20} MiB (Grenze für eine Topic-Datei)"
 
+# libyaml 0.2.6 (PyYAML 6.0.4) stops the scanner itself at 1,000 levels, before the scan counts to MAX_DEPTH, because
+# the scanner reads ahead for possible keys. The input is refused either way; this makes the message the same rule.
+_LIBYAML_TOO_DEEP = "exceeded maximum nesting depth"
 _STR_TAG = "tag:yaml.org,2002:str"
 _RESOLVER = Resolver()
 _NODE_EVENTS = frozenset({yaml.ScalarEvent, yaml.MappingStartEvent, yaml.SequenceStartEvent})
@@ -128,6 +131,8 @@ def describe_yaml_error(exc: Exception) -> str:
     where = f" (Zeile {mark.line + 1}, Spalte {mark.column + 1})" if mark is not None else ""
     if isinstance(exc, yaml.reader.ReaderError):
         return "YAML-Syntaxfehler: unzulässiges Zeichen"
+    if isinstance(exc, yaml.scanner.ScannerError) and getattr(exc, "problem", None) == _LIBYAML_TOO_DEEP:
+        return f"Verschachtelung tiefer als {MAX_DEPTH} Ebenen" + (f" (Zeile {mark.line + 1})" if mark is not None else "")
     return one_line(f"YAML-Syntaxfehler{where}: {getattr(exc, 'problem', None) or 'nicht lesbar'}")
 
 
