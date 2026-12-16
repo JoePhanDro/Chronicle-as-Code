@@ -35,6 +35,10 @@ services:
       CHRONICLE_SMTP_TIMEOUT: ${CHRONICLE_SMTP_TIMEOUT:-}
       CHRONICLE_NOTIFY_COOLDOWN_SECONDS: ${CHRONICLE_NOTIFY_COOLDOWN_SECONDS:-}
       CHRONICLE_BASE_URL: ${CHRONICLE_BASE_URL:-}
+      # The two limits from the README table. Without these lines a value in .env never reaches the
+      # container, and the default (112 MiB, 512 MiB) silently stays in effect (issue #304).
+      CHRONICLE_MAX_BODY_BYTES: ${CHRONICLE_MAX_BODY_BYTES:-}
+      CHRONICLE_SYNC_MAX_GIT_MB: ${CHRONICLE_SYNC_MAX_GIT_MB:-}
     # No published port: the API is reachable only through the proxy.
     volumes:
       - chronicle-db:/db
