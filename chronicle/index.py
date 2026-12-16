@@ -58,7 +58,8 @@ def event_pk_of(conn: sqlite3.Connection, key: str) -> int | None:
 
 
 def _replace_import_evidence(
-    conn: sqlite3.Connection, event_pk: int, event: Event, blobs: Mapping[str, Blob]
+    conn: sqlite3.Connection, event_pk: int, event: Event, blobs: Mapping[str, Blob],
+    *, allow_missing: bool = False,
 ) -> bool:
     """Replace the evidence of an event with what its file names. Each file must have been read and checked by the
     caller. The index keeps path, type, size and checksum, never the bytes: the file in the data folder is the only
@@ -73,8 +74,12 @@ def _replace_import_evidence(
     conn.execute("DELETE FROM evidence WHERE event_pk = ?", (event_pk,))
     for item in event.evidence:
         # A file that is not on this device keeps its row with no size, type and checksum: the event still names
-        # it, and the next full index fills the row in as soon as the file is there (issue #296).
+        # it, and the next full index fills the row in as soon as the file is there (issue #296). Only a caller
+        # that read the folder leniently may do that; the importer always has a checked blob for every entry, so a
+        # gap there is a bug and not a missing sync.
         blob = blobs.get(item.file)
+        if blob is None and not allow_missing:
+            raise ValueError(f"Evidence-Datei fehlt für Event {event.key!r}: {item.file!r}")
         conn.execute(
             """
             INSERT INTO evidence (event_pk, file, type, description, mime, size, sha256)
@@ -143,7 +148,8 @@ def import_timelines(
 
 
 def _import_timelines(
-    conn: sqlite3.Connection, items: Sequence[tuple[Timeline, Mapping[str, Blob]]]
+    conn: sqlite3.Connection, items: Sequence[tuple[Timeline, Mapping[str, Blob]]],
+    *, allow_missing_evidence: bool = False,
 ) -> list[ImportReport]:
     """import_timelines without the transaction, so build_index can span the whole run (issue #297)."""
     owners: dict[str, str] = {}
@@ -155,7 +161,8 @@ def _import_timelines(
                 )
             owners[event.key] = timeline.topic.key
 
-    reports = [_write_topic(conn, timeline, blobs) for timeline, blobs in items]
+    reports = [_write_topic(conn, timeline, blobs, allow_missing_evidence=allow_missing_evidence)
+               for timeline, blobs in items]
 
     for timeline, _ in items:
         for event in timeline.events:
@@ -183,7 +190,8 @@ def reindex(conn: sqlite3.Connection, data_dir: Path, known_keys: Collection[str
     # ADR 0008 expects a device without the attachments to keep working (issue #296). `chronicle check`
     # still reports it.
     return build_index(conn, data_dir,
-                       load_named_folder(data_dir, known_keys=known_keys, skip_missing_evidence=True))
+                       load_named_folder(data_dir, known_keys=known_keys, skip_missing_evidence=True),
+                       allow_missing_evidence=True)
 
 
 def _folder_is_unchanged(conn: sqlite3.Connection, data_dir: Path) -> bool:
@@ -231,7 +239,8 @@ def _unchanged_reports(conn: sqlite3.Connection) -> list[ImportReport]:
     return [ImportReport(topic=key) for key in topics]
 
 
-def build_index(conn: sqlite3.Connection, data_dir: Path, named: list) -> list[ImportReport]:
+def build_index(conn: sqlite3.Connection, data_dir: Path, named: list, *,
+                allow_missing_evidence: bool = False) -> list[ImportReport]:
     """Make the index match checked folder contents (from load_named_folder). `reindex` and the importer both end here.
 
     All of it runs in one transaction and `_record_files` is the last step (issue #297): the recorded checksums are
@@ -244,7 +253,8 @@ def build_index(conn: sqlite3.Connection, data_dir: Path, named: list) -> list[I
     wanted = {(timeline.topic.key, key) for _, timeline, _ in named
               for key in [*(event.key for event in timeline.events), *timeline.refs]}
     with conn:
-        reports = _import_timelines(conn, [(timeline, blobs) for _, timeline, blobs in named])
+        reports = _import_timelines(conn, [(timeline, blobs) for _, timeline, blobs in named],
+                                    allow_missing_evidence=allow_missing_evidence)
         # An event that was in a file at the last index and is in none now was removed from its file. The index
         # follows.
         for key in indexed - defined:
@@ -320,7 +330,8 @@ def _upsert_topic(conn: sqlite3.Connection, topic) -> None:
 
 
 def _write_event(
-    conn: sqlite3.Connection, topic_key: str, event, blobs: Mapping[str, Blob], report: ImportReport
+    conn: sqlite3.Connection, topic_key: str, event, blobs: Mapping[str, Blob], report: ImportReport,
+    *, allow_missing_evidence: bool = False,
 ) -> None:
     existed = event_pk_of(conn, event.key) is not None
     # An existing event is only touched when a field differs, so an unchanged re-import keeps the version
@@ -368,7 +379,8 @@ def _write_event(
         (event.key, *event_values(event), topic_key),
     )
     event_pk = event_pk_of(conn, event.key)
-    evidence_changed = _replace_import_evidence(conn, event_pk, event, blobs)
+    evidence_changed = _replace_import_evidence(conn, event_pk, event, blobs,
+                                                allow_missing=allow_missing_evidence)
     if existed and evidence_changed and cursor.rowcount == 0:
         # Evidence counts as an edit of the event, so it bumps the version too.
         conn.execute(
@@ -382,14 +394,15 @@ def _write_event(
 
 
 def _write_topic(
-    conn: sqlite3.Connection, timeline: Timeline, blobs: Mapping[str, Blob]
+    conn: sqlite3.Connection, timeline: Timeline, blobs: Mapping[str, Blob],
+    *, allow_missing_evidence: bool = False,
 ) -> ImportReport:
     topic = timeline.topic
     report = ImportReport(topic=topic.key)
     _refuse_foreign_events(conn, timeline)
     _upsert_topic(conn, topic)
     for event in timeline.events:
-        _write_event(conn, topic.key, event, blobs, report)
+        _write_event(conn, topic.key, event, blobs, report, allow_missing_evidence=allow_missing_evidence)
     _write_tasks(conn, topic.key, timeline.tasks)
     return report
 
