@@ -26,6 +26,7 @@ EN: dict[str, str] = {
     # base.html: navigation and settings
     "Ansichten": "Views",
     "Ereignisse": "Events",
+    "Event": "Event",  # the word is the same in both languages, listed so the coverage test stays green
     "Topics": "Topics",
     "Berichte": "Reports",
     "Neu": "New",
@@ -128,6 +129,8 @@ EN: dict[str, str] = {
     "Ereignisse, Akteure oder Systeme suchen": "Search events, actors or systems",
     "Gib einen Suchbegriff ein. Gesucht wird in Aktion, Details, Akteur und System der Events sowie in den Namen der Akteure und Systeme.":
         "Enter a search term. It searches action, details, actor and system of the events as well as the names of actors and systems.",
+    "Die Suche in der Kopfzeile zeigt Ereignisse, Akteure und Systeme getrennt. Jeder Begriff gilt als Wortanfang, Groß- und Kleinschreibung spielen keine Rolle. Ein Klick auf einen Akteur oder ein System zeigt dessen Ereignisse.":
+        "The search in the header lists events, actors and systems separately. Every term counts as the start of a word and case does not matter. A click on an actor or a system shows its events.",
     "Akteure": "Actors",
     "Systeme": "Systems",
     "Keine Ereignisse gefunden.": "No events found.",
