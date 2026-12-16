@@ -241,3 +241,57 @@ def test_a_topic_file_over_the_size_limit_is_reported(source_db, tmp_path, monke
     assert code == 0
     assert (tmp_path / "export" / "inc-2026-042.yaml").exists()  # the export is written all the same
     assert "Warnung: inc-2026-042.yaml ist größer als" in capsys.readouterr().err
+
+
+def test_roundtrip_keeps_the_checklist_tasks(tmp_path):
+    """tasks is a topic field in the file (ADR 0031), so the export has to write it (issue #293).
+
+    The sample data has no checklist, which is why the generic roundtrip test could not see this.
+    """
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "inc-1.yaml").write_text(
+        """topic:
+  key: inc-1
+  title: Vorfall mit Checkliste
+  kind: incident
+tasks:
+  - key: t-1
+    title: Logs sichern
+    status: in_progress
+    assignee: anna
+    deadline: 2026-11-20T18:00:00+01:00
+    note: Erst den Proxy, dann den Anwendungsserver.
+  - key: t-2
+    title: Kunden informieren
+    status: done
+events:
+  - key: e1
+    t0: 2026-11-08T10:00:00Z
+    phase: Identification
+    actor: SIEM
+    action: Alarm
+    status: open
+""",
+        encoding="utf-8",
+    )
+    db = tmp_path / "source.db"
+    import_folder(db, data)
+
+    out = tmp_path / "export"
+    export_database(db, out)
+    document = yaml.safe_load((out / "inc-1.yaml").read_text(encoding="utf-8"))
+    assert [task["key"] for task in document["tasks"]] == ["t-1", "t-2"]
+    assert document["tasks"][0]["deadline"] == "2026-11-20T17:00:00+00:00"  # normalised to UTC
+    assert document["tasks"][0]["note"] == "Erst den Proxy, dann den Anwendungsserver."
+
+    # and the importer reads them back unchanged
+    fresh = tmp_path / "fresh.db"
+    import_folder(fresh, out)
+    conn = connect(fresh)
+    tasks = repository.get_topic(conn, "inc-1")["tasks"]
+    conn.close()
+    assert [(task["key"], task["status"], task["assignee"]) for task in tasks] == [
+        ("t-1", "in_progress", "anna"),
+        ("t-2", "done", ""),
+    ]
