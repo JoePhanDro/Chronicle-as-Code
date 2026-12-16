@@ -213,7 +213,11 @@ def test_the_data_folder_itself_may_be_a_link(tmp_path, folder):
     write_new_file(mount / "evidence" / "k1" / "a.png", b"x", root=mount)
 
     assert (folder / "evidence" / "k1" / "a.png").read_bytes() == b"x"
-    assert check_folder(mount, evidence=False) == []
+    # The only complaint is the orphan: this file is named by no event (issue #300). What the test is about is
+    # that the link at the root is not mistaken for an escape.
+    problems = check_folder(mount, evidence=False)
+    assert [problem for problem in problems if "Link" in problem] == []
+    assert all("verwaist" in problem for problem in problems), problems
 
 
 def test_a_folder_named_like_a_topic_file_is_not_a_topic_file(folder):

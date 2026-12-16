@@ -4,7 +4,7 @@ lines (refs) of other topics (ADR 0008, issue #126)."""
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from .errors import APPLY_HINT, Conflict, Invalid, NotFound, changed_outside, no
 from .loader import TOPIC_FILE_PATTERNS, TimelineError
 from .store import (
     StoreError,
+    require_no_link,
     VersionConflict,
     folder_lock,
     restore_file,
@@ -99,6 +100,40 @@ def _restore_folder(before: Mapping[Path, bytes], written: Mapping[str, str], cr
             untouched.add(path)
     for path in untouched:
         path.unlink(missing_ok=True)
+
+
+def remove_orphaned_attachments(conn: sqlite3.Connection, files: Iterable[str], data_dir: Path) -> list[str]:
+    """Delete the attachment files of the given paths that no event names any more (issue #300).
+
+    A deleted event or topic left every one of its attachments in `evidence/`: no file named them any more, which
+    is exactly what ADR 0020 calls a check error, and they kept sitting in the vault repository and in its history.
+    A file another event still names stays (issue #307), and so does one that would lead through a link.
+    """
+    removed: list[str] = []
+    evidence_root = (data_dir / "evidence").resolve()
+    for relative in sorted(set(files)):
+        if not relative:
+            continue
+        if conn.execute("SELECT 1 FROM evidence WHERE file = ? LIMIT 1", (relative,)).fetchone() is not None:
+            continue
+        target = data_dir / relative
+        try:
+            require_no_link(data_dir, target.parent)
+        except StoreError:
+            continue
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            continue
+        removed.append(relative)
+        # the per-event folder disappears with its last file; the evidence folder itself stays
+        folder = target.parent
+        try:
+            if folder.resolve() != evidence_root and not any(folder.iterdir()):
+                folder.rmdir()
+        except OSError:
+            pass
+    return removed
 
 
 def linked_elsewhere(conn: sqlite3.Connection, key: str) -> list[str]:

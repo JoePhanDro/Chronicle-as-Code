@@ -18,10 +18,11 @@ from .folder_writes import (
     linked_elsewhere,
     recorded_version,
     store_change,
+    remove_orphaned_attachments,
 )
 from .index import event_pk_of, reindex
 from .models import Topic
-from .queries import get_topic
+from .queries import get_event, get_topic
 from .store import (
     StoreError,
     VersionConflict,
@@ -126,9 +127,11 @@ def _delete_topic_in_folder(
     conn: sqlite3.Connection, key: str, events: list[str], data_dir: Path, actor_id: int, ip: str
 ) -> None:
     """The topic file goes, and with it its events and the links it holds. Links that other files hold to its events
-    are removed first. Evidence files stay in the folder; Git has the earlier state (ADR 0008)."""
+    are removed first, and the attachments that no event names any more go with them (issue #300)."""
     relative = file_of_topic(conn, key)
     path = data_dir / relative
+    attachments = [item["file"] for event_key in events
+                   for item in (get_event(conn, event_key) or {}).get("evidence", [])]
     with all_or_nothing(data_dir):
         if file_version(path) != recorded_version(conn, relative):
             raise changed_outside(relative, "Nichts wurde gelöscht")
@@ -140,6 +143,7 @@ def _delete_topic_in_folder(
                 reindex(conn, data_dir)
         path.unlink()
         reindex(conn, data_dir)  # the events of the file are gone from the folder, so they go from the index
+        remove_orphaned_attachments(conn, attachments, data_dir)
         with conn:
             conn.execute("DELETE FROM topics WHERE key = ?", (key,))
             conn.execute("DELETE FROM topic_files WHERE topic_key = ?", (key,))

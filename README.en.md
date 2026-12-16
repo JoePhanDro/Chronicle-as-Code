@@ -442,7 +442,7 @@ The most important open points:
 
 - A report serves a topic without login once you have the file. It is a snapshot, not a live state ([#24](https://github.com/JoePhanDro/Chronicle-as-Code/issues/24)).
 - Mermaid diagrams need CDN access when displayed. Reports and static pages are therefore almost, but not fully, usable offline.
-- In file mode, attachments stay in the `evidence/` folder when an event or topic is deleted, and there is no restore in the UI. The previous version of the topic file comes from Git.
+- In file mode, deleting an event or topic removes the attachments that no event names afterwards; there is no restore in the UI. The previous version of the topic file comes from Git, and `chronicle check` reports orphaned files.
 
 Full list: [issues](https://github.com/JoePhanDro/Chronicle-as-Code/issues).
 

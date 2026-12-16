@@ -185,3 +185,44 @@ def test_removing_an_attachment_keeps_a_file_another_event_names(folder, conn):
 
     assert shared.is_file()
     assert repository.get_event(conn, "feed-cve")["evidence"]
+
+
+def test_deleting_an_event_removes_its_unreferenced_attachments(folder, conn):
+    """A deleted event left its attachments with no name at all — the very state ADR 0020 calls an error."""
+    from chronicle.check import check_folder
+
+    assert (folder / "evidence" / "siem-alert.png").is_file()
+
+    repository.delete_event(conn, "siem-alert", actor_id=None, ip="test", data_dir=folder)
+
+    assert not (folder / "evidence" / "siem-alert.png").exists()
+    assert not (folder / "evidence" / "siem-alert").exists()  # the empty folder goes with it
+    assert check_folder(folder) == []
+
+
+def test_deleting_a_topic_removes_the_attachments_of_its_events(folder_with_b):
+    """The attachments of a deleted topic's events go with it; a second topic keeps the folder valid."""
+    from chronicle.check import check_folder
+    from chronicle.db import connect as open_db
+
+    folder = folder_with_b
+    conn = open_db(folder.parent / "chronicle.db")
+    try:
+        repository.delete_topic(conn, "inc-2026-042", actor_id=None, ip="test", data_dir=folder)
+    finally:
+        conn.close()
+
+    assert not (folder / "evidence" / "siem-alert.png").exists()
+    assert not (folder / "evidence" / "waf-block.png").exists()
+    assert check_folder(folder) == []
+
+
+def test_check_reports_an_orphaned_attachment(folder, conn):
+    """Nothing used to look at evidence/ itself, so an orphan was invisible (issue #300)."""
+    from chronicle.check import check_folder
+
+    orphan = folder / "evidence" / "niemand.png"
+    orphan.write_bytes(PNG)
+
+    problems = check_folder(folder)
+    assert any("verwaist" in problem for problem in problems), problems

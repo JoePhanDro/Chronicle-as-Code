@@ -443,7 +443,7 @@ Die wichtigsten offenen Punkte:
 
 - Ein Bericht liefert ein Topic ohne Anmeldung, sobald man die Datei hat. Er ist ein Snapshot und kein Live-Stand ([#24](https://github.com/JoePhanDro/Chronicle-as-Code/issues/24)).
 - Mermaid-Diagramme brauchen beim Anzeigen Zugriff auf das CDN. Berichte und statische Seiten sind deshalb nahezu, aber nicht vollständig offline nutzbar.
-- Im Dateimodus bleiben Anhänge beim Löschen eines Events oder Topics im Ordner `evidence/` liegen, und es gibt keine Wiederherstellung in der Oberfläche. Die frühere Fassung der Topic-Datei liefert Git.
+- Im Dateimodus entfernt das Löschen eines Events oder Topics die Anhänge, die danach kein Event mehr nennt; eine Wiederherstellung in der Oberfläche gibt es nicht. Die frühere Fassung der Topic-Datei liefert Git, verwaiste Dateien meldet `chronicle check`.
 
 Vollständige Liste: [Issues](https://github.com/JoePhanDro/Chronicle-as-Code/issues).
 
