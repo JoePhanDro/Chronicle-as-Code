@@ -5,7 +5,6 @@ Every change calls the same functions as the API (chronicle.administration), so 
 
 from __future__ import annotations
 
-import secrets
 import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -13,7 +12,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from . import accounts, administration, reading_lock, repository
+from . import accounts, administration, reading_lock, repository, security
 from .auth import Auth, client_ip
 from .pages import TEMPLATES
 
@@ -51,7 +50,7 @@ def make_admin_pages(get_conn: Callable[..., Iterator[sqlite3.Connection]], auth
     router = APIRouter()
 
     def ok_csrf(user: dict, token: str | None) -> bool:
-        return bool(token) and secrets.compare_digest(token, user["csrf_token"])
+        return security.tokens_equal(token, user["csrf_token"])
 
     @router.get("/admin/users", response_class=HTMLResponse)
     def users_page(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> Response:

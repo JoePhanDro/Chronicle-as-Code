@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import date
@@ -15,6 +14,7 @@ from markupsafe import Markup
 from pydantic import ValidationError
 
 from ..auth import Auth
+from .. import security
 from ..markdown import markdown_filter
 from ..models import PHASE_COLORS, SEVERITY_LABELS, STATUS_LABELS, Phase
 
@@ -109,7 +109,7 @@ class PageContext:
 
     @staticmethod
     def ok_csrf(user: dict, token: str | None) -> bool:
-        return bool(token) and secrets.compare_digest(token, user["csrf_token"])
+        return security.tokens_equal(token, user["csrf_token"])
 
     @staticmethod
     def render(request: Request, template: str, user: dict, status_code: int = 200, **context) -> HTMLResponse:

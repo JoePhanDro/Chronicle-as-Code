@@ -133,7 +133,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
             raise HTTPException(status_code=403, detail="Passwortwechsel erforderlich")
         if request.method not in SAFE_METHODS:
             sent = request.headers.get("X-CSRF-Token", "")
-            if not secrets.compare_digest(sent, session["csrf_token"]):
+            if not security.tokens_equal(sent, session["csrf_token"]):
                 raise HTTPException(status_code=403, detail="CSRF-Token fehlt oder ist ungültig")
         return session
 
@@ -258,11 +258,11 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         if accounts.count_users(conn) > 0 or setup.token is None:
             return RedirectResponse("/login", status_code=303)
         expected = request.cookies.get(SETUP_CSRF_COOKIE, "")
-        if not expected or not secrets.compare_digest(csrf_token, expected):
+        if not security.tokens_equal(csrf_token, expected):
             raise HTTPException(status_code=403, detail="Ungültiges Formular. Bitte Seite neu laden.")
         if accounts.setup_blocked(conn):
             return render_setup(request, error="Zu viele Fehlversuche. Bitte später erneut versuchen.", status_code=429)
-        if not secrets.compare_digest(setup_code.strip().encode(), setup.token.encode()):
+        if not security.tokens_equal(setup_code.strip(), setup.token):
             accounts.record_setup_failure(conn, client_ip(request))
             return render_setup(request, error="Der Einmal-Code stimmt nicht. Er steht im Log des Servers.", status_code=403)
 
@@ -297,7 +297,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         expected = request.cookies.get(LOGIN_CSRF_COOKIE, "")
-        if not expected or not secrets.compare_digest(csrf_token, expected):
+        if not security.tokens_equal(csrf_token, expected):
             raise HTTPException(status_code=403, detail="Ungültiges Formular. Bitte Seite neu laden.")
         try:
             _, token = authenticate(conn, username, password, client_ip(request))
@@ -319,7 +319,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         expected = request.cookies.get(LOGIN_CSRF_COOKIE, "")
-        if not expected or not secrets.compare_digest(csrf_token, expected):
+        if not security.tokens_equal(csrf_token, expected):
             raise HTTPException(status_code=403, detail="Ungültiges Formular. Bitte Seite neu laden.")
         try:
             token = reading_lock.unlock(conn, password, client_ip(request))
@@ -349,7 +349,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         session = session_user(request, conn)
         if session is None:
             return RedirectResponse("/login", status_code=303)
-        if not secrets.compare_digest(csrf_token, session["csrf_token"]):
+        if not security.tokens_equal(csrf_token, session["csrf_token"]):
             raise HTTPException(status_code=403, detail="Ungültiges Formular")
         try:
             change_password(conn, session, request.cookies[SESSION_COOKIE], current_password, new_password, client_ip(request))
@@ -373,7 +373,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
         conn: sqlite3.Connection = Depends(get_conn),
     ) -> Response:
         session = session_user(request, conn)
-        if session is None or not secrets.compare_digest(csrf_token, session["csrf_token"]):
+        if session is None or not security.tokens_equal(csrf_token, session["csrf_token"]):
             raise HTTPException(status_code=403, detail="Ungültiges Formular")
         accounts.delete_session(conn, request.cookies[SESSION_COOKIE])
         accounts.audit(conn, "logout", user_id=session["id"], ip=client_ip(request))
