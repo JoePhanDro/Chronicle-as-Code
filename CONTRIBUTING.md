@@ -15,6 +15,8 @@ Danke, dass du mitmachen möchtest. Dieses Dokument beschreibt, wie wir arbeiten
 - Branch-Namen: `feature/<kurz>`, `fix/<kurz>`, `docs/<kurz>`, `security/<kurz>`, `dependabot/...` (von Dependabot angelegt).
 - Commit-Nachrichten im Imperativ, erste Zeile unter etwa 72 Zeichen. Der Body erklärt das Warum, wenn es nicht offensichtlich ist.
 - Bezüge zu Issues im Body: `Refs #22` (teilweise) oder `Fixes #22` (vollständig).
+- Die Schlüsselwörter `Closes`, `Fixes` und `Resolves` nicht übersetzen. GitHub wertet nur die englischen
+  Formen aus, ein deutsches „Schließt #22“ schließt beim Merge nichts. Der übrige Body bleibt deutsch.
 
 ## Pull-Requests
 
