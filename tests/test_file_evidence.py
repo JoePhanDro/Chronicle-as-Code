@@ -144,3 +144,44 @@ def test_a_missing_attachment_does_not_block_a_write(folder, conn):
     # chronicle check stays strict: it reports the file
     problems = check_folder(folder)
     assert any("Datei fehlt" in problem for problem in problems), problems
+
+
+def test_a_new_attachment_is_owner_only(folder, conn):
+    """Attachments are the most sensitive content, so they are not world-readable (issue #307)."""
+    import stat
+
+    added = attach(conn, folder, "analysis", "neu.png", PNG)
+
+    path = folder / added["file"]
+    assert path.is_file()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_removing_an_attachment_keeps_a_file_another_event_names(folder, conn):
+    """Two events may name the same path, so the file only goes when nothing else refers to it (issue #307).
+
+    Deleting it anyway made the other event name a missing file: check failed and every write that rebuilds the
+    index was blocked.
+    """
+    # a second event names the file of "siem-alert" as well
+    text = (folder / "timeline.yaml").read_text(encoding="utf-8")
+    marker = "    actor: Threat Intel Feed\n"  # belongs to the event feed-cve
+    assert marker in text
+    entry = "    evidence:\n      - file: evidence/siem-alert.png\n        type: screenshot\n"
+    (folder / "timeline.yaml").write_text(text.replace(marker, marker + entry, 1), encoding="utf-8")
+    from chronicle.importer import import_folder
+
+    import_folder(folder.parent / "chronicle.db", folder)
+
+    shared = folder / "evidence" / "siem-alert.png"
+    assert shared.is_file()
+    evidence_id = conn.execute(
+        "SELECT evidence.pk FROM evidence JOIN events ON events.pk = evidence.event_pk "
+        "WHERE events.key = 'siem-alert' AND evidence.file = 'evidence/siem-alert.png'"
+    ).fetchone()["pk"]
+
+    repository.delete_evidence(conn, evidence_id, actor_id=None, ip="test", data_dir=folder)
+
+    assert shared.is_file()
+    assert repository.get_event(conn, "feed-cve")["evidence"]

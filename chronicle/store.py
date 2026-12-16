@@ -424,12 +424,17 @@ def write_new_file(path: Path, data: bytes, *, root: Path) -> None:
     """Write a binary file that must not exist yet (an attachment). Atomic, like the topic files.
 
     `root` is the data folder. No folder between it and the file may be a link, or the file would land outside.
+
+    The file and the folder it goes into are owner-only (0600, 0700). Attachments are the most sensitive content
+    of the system (ADR 0021), and the SQLite files are already created that way while `_atomic_write` leaves a new
+    file with the mode the umask gives it — typically 0644, readable by every local user (issue #307).
     """
     require_no_link(root, path.parent)
     if path.exists():
         raise StoreError(f"{path.name} existiert bereits.")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     _atomic_write(path, data)
+    path.chmod(0o600)
 
 
 # Which files the current change block wrote (issue #298). The rollback has to know what it may put back or remove;

@@ -108,7 +108,13 @@ def _delete_evidence_in_folder(conn: sqlite3.Connection, evidence_id: int, data_
         # file still names it, and afterwards that name no longer refers to a shared file. With the unlink
         # outside the folder lock, a concurrent byte-identical upload could commit a new row for the very
         # file this delete then removed, leaving the folder invalid ("Datei fehlt") for every later write.
-        (data_dir / row["file"]).unlink(missing_ok=True)
+        #
+        # Two events may name the same path (the notation only forbids absolute paths and "..", ADR 0020), so
+        # the file only goes when nothing else refers to it (issue #307). Otherwise the other event would name a
+        # missing file, which makes check fail and blocks every write that rebuilds the index.
+        still_named = conn.execute("SELECT 1 FROM evidence WHERE file = ? LIMIT 1", (row["file"],)).fetchone()
+        if still_named is None:
+            (data_dir / row["file"]).unlink(missing_ok=True)
     accounts.audit(conn, "evidence_deleted", user_id=actor_id, target=row["key"], detail=row["file"], ip=ip)
 
 
