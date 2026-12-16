@@ -147,7 +147,7 @@ def make_auth(get_conn: Callable[..., Iterator[sqlite3.Connection]], cookie_secu
 
     def authenticate(conn: sqlite3.Connection, username: str, password: str, ip: str) -> tuple[dict, str]:
         if accounts.login_blocked(conn, username, ip):
-            accounts.audit(conn, "login_blocked", target=username, ip=ip)
+            accounts.audit_block_once(conn, "login_blocked", target=username, ip=ip)
             raise HTTPException(status_code=429, detail="Zu viele Fehlversuche. Bitte später erneut versuchen.")
 
         row = accounts.get_user_by_name(conn, username)

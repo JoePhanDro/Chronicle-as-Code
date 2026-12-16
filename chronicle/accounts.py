@@ -314,6 +314,23 @@ def audit(
         )
 
 
+def audit_block_once(conn: sqlite3.Connection, action: str, *, target: str | None, ip: str) -> None:
+    """One row per blocked client and failure window, not one per request (issue #301).
+
+    The blocked path of the login and of the reading lock is reachable without an account and increments no
+    counter, so an anonymous client could write a row per request and push everything else out of the retention
+    window. The first blocked attempt of a window is documented; the rest is the same statement again.
+    """
+    since = now() - FAILURE_WINDOW_SECONDS
+    capped = target[:MAX_AUDIT_TEXT] if target is not None else None
+    existing = conn.execute(
+        "SELECT 1 FROM audit_log WHERE action = ? AND ip IS ? AND target IS ? AND ts > ? LIMIT 1",
+        (action, ip, capped, since),
+    ).fetchone()
+    if existing is None:
+        audit(conn, action, target=target, ip=ip)
+
+
 def list_audit(
     conn: sqlite3.Connection,
     limit: int = 200,
