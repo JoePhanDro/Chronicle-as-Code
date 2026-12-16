@@ -12,4 +12,4 @@ argon2-cffi==25.1.0
 python-multipart==0.0.33
 markdown-it-py==4.3.0
 nh3==0.3.8
-reportlab==5.1.0
+reportlab==5.1.3
