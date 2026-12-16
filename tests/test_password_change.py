@@ -175,3 +175,63 @@ def test_password_change_is_audited_without_the_password(db_path):
     conn.close()
     assert len(entries) == 1
     assert NEW_PASSWORD not in repr(entries[0])
+
+
+def test_a_password_change_issues_a_new_session_token(db_path):
+    """A token read along must not survive the change — that is usually why it happens (issue #309)."""
+    client, _ = logged_in(db_path, "anna", "correct horse battery")
+    old_token = client.cookies.get("chronicle_session")
+    assert old_token
+
+    response = client.post("/api/v1/auth/password", json={
+        "current_password": "correct horse battery", "new_password": NEW_PASSWORD,
+    })
+    assert response.status_code == 204, response.text
+
+    new_token = response.cookies.get("chronicle_session")
+    assert new_token and new_token != old_token
+
+    # the old token is dead in every session that still carries it
+    stale = TestClient(app_for(db_path))
+    stale.cookies.set("chronicle_session", old_token)
+    assert stale.get("/api/v1/auth/me").status_code == 401
+
+    # and the new one works
+    client.cookies.set("chronicle_session", new_token)
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+
+def test_wrong_current_passwords_are_throttled_and_audited(db_path):
+    """This check was an unthrottled, unrecorded way to guess a password (issue #309)."""
+    client, _ = logged_in(db_path, "anna", "correct horse battery")
+
+    for attempt in range(5):
+        response = client.post("/api/v1/auth/password", json={
+            "current_password": f"falsch-{attempt}", "new_password": NEW_PASSWORD,
+        })
+        assert response.status_code == 403, response.text
+
+    response = client.post("/api/v1/auth/password", json={
+        "current_password": "correct horse battery", "new_password": NEW_PASSWORD,
+    })
+    assert response.status_code == 429, response.text
+
+    conn = connect(db_path)
+    try:
+        failed = conn.execute("SELECT COUNT(*) FROM ops.audit_log WHERE action = 'password_change_failed'").fetchone()[0]
+    finally:
+        conn.close()
+    assert failed == 5
+
+
+def test_the_form_route_hands_out_the_new_token_too(db_path):
+    client, _ = logged_in(db_path, "anna", "correct horse battery")
+    old_token = client.cookies.get("chronicle_session")
+    csrf = client.headers["X-CSRF-Token"]
+
+    response = client.post("/account/password", data={
+        "current_password": "correct horse battery", "new_password": NEW_PASSWORD, "csrf_token": csrf,
+    }, follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.cookies.get("chronicle_session") not in (None, old_token)

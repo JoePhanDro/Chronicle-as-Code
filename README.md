@@ -321,7 +321,7 @@ Es gibt keine Doku-Seiten (`/docs`, `/redoc`, `/openapi.json`): Sie laden Skript
 | GET | `/admin/version` | admin | laufende Version |
 | POST | `/auth/login` | öffentlich | JSON `{username, password}`, setzt Sitzungscookie |
 | POST | `/auth/logout` | angemeldet | beendet die Sitzung |
-| POST | `/auth/password` | angemeldet | eigenes Passwort ändern, JSON `{current_password, new_password}`, beendet andere Sitzungen |
+| POST | `/auth/password` | angemeldet | eigenes Passwort ändern, JSON `{current_password, new_password}`, beendet alle Sitzungen und setzt ein neues Cookie |
 | GET | `/auth/me` | angemeldet | eigenes Konto und CSRF-Token |
 | GET | `/topics` | angemeldet | alle Topics mit Anzahl der Events |
 | GET | `/topics/{key}` | angemeldet | ein Topic |
@@ -363,7 +363,7 @@ Die Antworten sind JSON. Eine interaktive Beschreibung der API gibt es noch nich
 - Nach 5 Fehlversuchen innerhalb von 15 Minuten sperrt die Anmeldung Konto und IP-Adresse gemeinsam. Nach 20 Fehlversuchen sperrt sie die IP-Adresse für alle Konten. Ein Konto allein wird nie gesperrt. Zähler außerhalb des Fensters werden beim nächsten Schreiben gelöscht, sodass anonymem Datenverkehr kein unbegrenztes Wachstum der Betriebs-Datenbank möglich ist. Hinter einem Reverse Proxy setzt man `CHRONICLE_TRUSTED_PROXIES`, damit die echte Adresse zählt ([Issue #27](https://github.com/JoePhanDro/Chronicle-as-Code/issues/27)).
 - Ändern von Rolle oder Passwort und Deaktivieren beenden die Sitzungen des Kontos.
 - Ein vergebenes Passwort (Bootstrap-Admin, durch einen Admin angelegt oder zurückgesetzt) muss der Nutzer beim nächsten Login ändern. Bis dahin sind nur der Passwortwechsel, `me` und Logout erlaubt.
-- Beim Wechsel bleibt die aktuelle Sitzung bestehen, alle anderen Sitzungen des Kontos enden.
+- Beim Passwortwechsel enden alle Sitzungen des Kontos; der Browser, in dem gewechselt wurde, bekommt eine neue. Ein mitgelesenes Token ist damit ungültig. Das aktuelle Passwort wird dabei wie die Anmeldung gedrosselt (5 Fehlversuche pro Konto und IP in 15 Minuten) und protokolliert.
 - Der letzte aktive Admin lässt sich nicht herabstufen oder deaktivieren.
 - Jeder Login, jeder Fehlversuch und jede Änderung an Konten oder Events landet im Audit-Log, ohne Inhalte. Angreifbar beeinflusste Texte (etwa der Anmeldung) werden gekappt und die Tabelle behält nur die letzten 100.000 Einträge; die Aktion selbst bleibt vollständig sichtbar.
 - Beide SQLite-Dateien (Index und Betriebsdaten) werden mit Eigentümer-Rechten (0600) angelegt. Der Standard-Stack stellt keine API-Dokumentation bereit (kein `/docs`, `/redoc`, `/openapi.json`).

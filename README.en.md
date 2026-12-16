@@ -320,7 +320,7 @@ There are no docs pages (`/docs`, `/redoc`, `/openapi.json`): they load scripts 
 | GET | `/admin/version` | admin | running version |
 | POST | `/auth/login` | public | JSON `{username, password}`, sets the session cookie |
 | POST | `/auth/logout` | signed in | ends the session |
-| POST | `/auth/password` | signed in | change own password, JSON `{current_password, new_password}`, ends other sessions |
+| POST | `/auth/password` | signed in | change own password, JSON `{current_password, new_password}`, ends all sessions and sets a new cookie |
 | GET | `/auth/me` | signed in | own account and CSRF token |
 | GET | `/topics` | signed in | all topics with event count |
 | GET | `/topics/{key}` | signed in | one topic |
