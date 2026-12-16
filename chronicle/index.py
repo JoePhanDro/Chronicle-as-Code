@@ -136,6 +136,14 @@ def import_timelines(
     Idempotent: the same files again change nothing. Links are only added, never removed (reindex removes them).
     Any failed check rolls back everything.
     """
+    with conn:
+        return _import_timelines(conn, items)
+
+
+def _import_timelines(
+    conn: sqlite3.Connection, items: Sequence[tuple[Timeline, Mapping[str, Blob]]]
+) -> list[ImportReport]:
+    """import_timelines without the transaction, so build_index can span the whole run (issue #297)."""
     owners: dict[str, str] = {}
     for timeline, _ in items:
         for event in timeline.events:
@@ -145,18 +153,17 @@ def import_timelines(
                 )
             owners[event.key] = timeline.topic.key
 
-    with conn:
-        reports = [_write_topic(conn, timeline, blobs) for timeline, blobs in items]
+    reports = [_write_topic(conn, timeline, blobs) for timeline, blobs in items]
 
-        for timeline, _ in items:
-            for event in timeline.events:
-                check_triggers(conn, event.triggered_by, own_key=event.key)
-            for key in timeline.refs:
-                if event_pk_of(conn, key) is None:
-                    raise ValueError(f"refs: Event {key!r} existiert nicht (in keiner Datei definiert)")
+    for timeline, _ in items:
+        for event in timeline.events:
+            check_triggers(conn, event.triggered_by, own_key=event.key)
+        for key in timeline.refs:
+            if event_pk_of(conn, key) is None:
+                raise ValueError(f"refs: Event {key!r} existiert nicht (in keiner Datei definiert)")
 
-        for timeline, _ in items:
-            _link_topic(conn, timeline)
+    for timeline, _ in items:
+        _link_topic(conn, timeline)
     return reports
 
 
@@ -219,19 +226,25 @@ def _unchanged_reports(conn: sqlite3.Connection) -> list[ImportReport]:
 
 
 def build_index(conn: sqlite3.Connection, data_dir: Path, named: list) -> list[ImportReport]:
-    """Make the index match checked folder contents (from load_named_folder). `reindex` and the importer both end here."""
+    """Make the index match checked folder contents (from load_named_folder). `reindex` and the importer both end here.
+
+    All of it runs in one transaction and `_record_files` is the last step (issue #297): the recorded checksums are
+    the marker that says "this folder is indexed". Writing them before the clean-up meant that a run interrupted in
+    between left the deleted events in the index while `reindex` already considered the folder unchanged, so a
+    deleted event stayed visible in the list, the search and the reports until some file changed again.
+    """
     indexed = {row["event_key"] for row in conn.execute("SELECT event_key FROM event_files")}
-    reports = import_timelines(conn, [(timeline, blobs) for _, timeline, blobs in named])
-    _record_files(conn, data_dir, named)
     defined = {event.key for _, timeline, _ in named for event in timeline.events}
     wanted = {(timeline.topic.key, key) for _, timeline, _ in named
               for key in [*(event.key for event in timeline.events), *timeline.refs]}
     with conn:
+        reports = _import_timelines(conn, [(timeline, blobs) for _, timeline, blobs in named])
         # An event that was in a file at the last index and is in none now was removed from its file. The index
         # follows.
         for key in indexed - defined:
             conn.execute("DELETE FROM events WHERE key = ?", (key,))
         _remove_stale_links(conn, defined, wanted)
+        _record_files(conn, data_dir, named)  # the commit marker, so it has to be the last write
     return reports
 
 
@@ -252,18 +265,20 @@ def _remove_stale_links(conn: sqlite3.Connection, defined: set[str], wanted: set
 
 
 def _record_files(conn: sqlite3.Connection, data_dir: Path, named: list) -> None:
-    """Which file defines which topic and event, and the version of each file. The next edit checks against it."""
-    with conn:
-        conn.execute("DELETE FROM source_files")
-        conn.execute("DELETE FROM event_files")
-        conn.execute("DELETE FROM topic_files")
-        for name, timeline, _ in named:
-            conn.execute("INSERT INTO source_files (path, sha256) VALUES (?, ?)", (name, file_version(data_dir / name)))
-            conn.execute("INSERT INTO topic_files (topic_key, path) VALUES (?, ?)", (timeline.topic.key, name))
-            conn.executemany(
-                "INSERT INTO event_files (event_key, path) VALUES (?, ?)",
-                [(event.key, name) for event in timeline.events],
-            )
+    """Which file defines which topic and event, and the version of each file. The next edit checks against it.
+
+    Caller owns the transaction: build_index runs this as the last step of its own (issue #297).
+    """
+    conn.execute("DELETE FROM source_files")
+    conn.execute("DELETE FROM event_files")
+    conn.execute("DELETE FROM topic_files")
+    for name, timeline, _ in named:
+        conn.execute("INSERT INTO source_files (path, sha256) VALUES (?, ?)", (name, file_version(data_dir / name)))
+        conn.execute("INSERT INTO topic_files (topic_key, path) VALUES (?, ?)", (timeline.topic.key, name))
+        conn.executemany(
+            "INSERT INTO event_files (event_key, path) VALUES (?, ?)",
+            [(event.key, name) for event in timeline.events],
+        )
 
 
 def _refuse_foreign_events(conn: sqlite3.Connection, timeline: Timeline) -> None:
