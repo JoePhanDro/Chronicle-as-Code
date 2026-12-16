@@ -358,6 +358,8 @@ Responses are JSON. There is no interactive API description yet.
 - Every login, every failed attempt and every change to accounts or events lands in the audit log, without content. Attacker-influenced text (e.g. of the login) is capped and the table keeps only the last 100,000 entries; the action itself stays fully visible.
 - Both SQLite files (index and operations data) are created with owner-only permissions (0600). The default stack provides no API documentation (no `/docs`, `/redoc`, `/openapi.json`).
 
+A security vulnerability is not reported as a public issue; the reporting path and process are in [SECURITY.md](SECURITY.md).
+
 The default stack has no TLS and binds only to `127.0.0.1`. For operation in a network there is a Caddy proxy with HTTPS, described in [docs/betrieb-tls.md](docs/betrieb-tls.md) ([issue #35](https://github.com/JoePhanDro/Chronicle-as-Code/issues/35)).
 
 ## Project structure

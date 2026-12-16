@@ -42,7 +42,7 @@ Danke, dass du mitmachen möchtest. Dieses Dokument beschreibt, wie wir arbeiten
 
 ## Sicherheit
 
-- **Keine Sicherheitslücken als öffentliches Issue melden.** Bitte den Repository-Owner direkt kontaktieren (GitHub-Profil von [@JoePhanDro](https://github.com/JoePhanDro)).
+- **Keine Sicherheitslücken als öffentliches Issue melden.** Meldeweg, unterstützte Stände und Ablauf stehen in [SECURITY.md](SECURITY.md).
 - Geheimnisse gehören nicht ins Repository. `.env`, Datenbanken und Evidence-Dateien mit echten Inhalten sind in `.gitignore` bzw. gehören nicht hinein.
 - Neue Abhängigkeiten auf feste Versionen pinnen. Dependabot prüft wöchentlich.
 - Base-Images im Dockerfile sind per Digest gepinnt. Ein Update ist eine bewusste Änderung.
