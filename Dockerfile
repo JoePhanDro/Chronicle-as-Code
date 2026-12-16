@@ -15,8 +15,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 RUN useradd --create-home --uid 1000 chronicle \
-    && mkdir /output /db \
-    && chown chronicle:chronicle /output /db
+    && mkdir /db \
+    && chown chronicle:chronicle /db
 
 WORKDIR /app
 

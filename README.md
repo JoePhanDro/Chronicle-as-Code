@@ -465,6 +465,11 @@ Vollständige Liste: [Issues](https://github.com/JoePhanDro/Chronicle-as-Code/is
   - [ADR 0024](docs/adr/0024-verschluesselung-der-eintraege.md): Verschlüsselung der Einträge (Entscheidung: zunächst keine, nicht im Scope, [Architektur](docs/architecture/vault-git.md))
   - [ADR 0025](docs/adr/0025-zeitraeume-und-entdeckungszeit.md): Zeiträume und Entdeckungszeit bei Events (Vorschlag, [Issue #208](https://github.com/JoePhanDro/Chronicle-as-Code/issues/208))
   - [ADR 0026](docs/adr/0026-mitre-attack-zuordnung.md): MITRE-ATT&CK-Zuordnung bei Events (Vorschlag, [Issue #209](https://github.com/JoePhanDro/Chronicle-as-Code/issues/209))
+  - [ADR 0027](docs/adr/0027-event-tags-and-comments.md): Tags und Kommentare in Topic-Dateien (akzeptiert)
+  - [ADR 0028](docs/adr/0028-incident-klassifikation.md): Incident-Klassifikation auf Topic-Ebene (Vorschlag)
+  - [ADR 0029](docs/adr/0029-getypte-entities-an-events.md): Getypte Entities/IOCs an Events (Vorschlag)
+  - [ADR 0030](docs/adr/0030-ioc-export.md): IOC-Export als CSV und STIX 2.1 (Vorschlag)
+  - [ADR 0031](docs/adr/0031-tasks-und-checklisten.md): Aufgaben pro Topic und Vorlagen pro Incident-Typ (Vorschlag)
 - Notation der Topic-Dateien: [`docs/notation.md`](docs/notation.md). Produktkontext und Designsystem: [`PRODUCT.md`](PRODUCT.md) und [`DESIGN.md`](DESIGN.md).
 - Wie man beiträgt, steht in [CONTRIBUTING.md](CONTRIBUTING.md).
 
