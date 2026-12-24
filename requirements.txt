@@ -7,7 +7,7 @@ fastapi==0.168.0
 # left to whatever fastapi and jinja2 happen to resolve.
 starlette==1.10.0
 markupsafe==3.0.4
-uvicorn==0.54.0
+uvicorn==0.58.0
 argon2-cffi==25.1.0
 python-multipart==0.0.37
 markdown-it-py==4.3.0
