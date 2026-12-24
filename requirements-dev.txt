@@ -3,5 +3,5 @@ playwright==1.65.2
 pytest==9.2.0
 httpx2==2.18.1
 pypdf==7.1.0
-ruff==0.17.6
+ruff==0.17.7
 pillow==13.0.0
