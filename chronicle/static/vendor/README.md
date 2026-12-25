@@ -4,8 +4,8 @@ Diese Dateien sind unverändert aus den npm-Paketen übernommen und werden von d
 
 | Datei | Paket | Version | SHA-384 |
 |---|---|---|---|
-| `vis-timeline-graph2d.min.js` | vis-timeline (`standalone/umd/`) | 8.6.0 | `fNwv7P3ORK2WWGMdGY3hM5XcM0zKYs95WOrq8Nfw8oR9/DnQb8WlGoJoherrXIca` |
-| `vis-timeline-graph2d.min.css` | vis-timeline (`styles/`) | 8.6.0 | `rqOvtv7HP0SS6x5gQkKkYTZIE/PBx1yjW61YRVdsq1lYJzXBhR/aEqp5iM9sn8P5` |
+| `vis-timeline-graph2d.min.js` | vis-timeline (`standalone/umd/`) | 8.6.3 | `+sPN93411qg7y7rW7C6i9Z6i0BVVzeO7yzznouhT5YOMDYcNrDu9IMxY5jLNXRe/` |
+| `vis-timeline-graph2d.min.css` | vis-timeline (`styles/`) | 8.6.3 | `rqOvtv7HP0SS6x5gQkKkYTZIE/PBx1yjW61YRVdsq1lYJzXBhR/aEqp5iM9sn8P5` |
 | `vis-network.min.js` | vis-network (`standalone/umd/`) | 10.1.7 | `0X3aH0pV8htSY+aem8K/xXwuj2cOZ9bAKBSoqeEjsaADBkagvH/yszS+c5SsqEQw` |
 
 Lizenz beider Pakete: Apache-2.0 oder MIT, die Texte liegen daneben.
